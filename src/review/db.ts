@@ -37,9 +37,9 @@ const MIGRATIONS = [
 
 export function openReviewDb(path: string): Database {
   // Create the file ourselves so it is private; SQLite gives -wal / -shm the same mode.
-  closeSync(openSync(path, "a", 0o600));
+  if (path !== ":memory:") closeSync(openSync(path, "a", 0o600));
   const db = new Database(path, { strict: true });
-  db.exec("PRAGMA journal_mode = WAL");
+  if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
   // `reviewbuddy export` may read while the server writes.
   db.exec("PRAGMA busy_timeout = 5000");

@@ -11,12 +11,11 @@ export const TEST_TOKEN = "test-token";
 export function testSession(
   options: { readOnly?: boolean } = {},
 ): SessionContext {
-  const dir = mkdtempSync(join(tmpdir(), "reviewbuddy-test-session-"));
   return {
     meta: {
       schemaVersion: 1,
       id: "20261023-1530-test-0000",
-      root: dir,
+      root: tmpdir(),
       status: options.readOnly ? "ended" : "active",
       createdAt: "2026-10-23T15:30:00+09:00",
       lastActiveAt: "2026-10-23T15:30:00+09:00",
@@ -25,7 +24,7 @@ export function testSession(
     },
     readOnly: options.readOnly ?? false,
     token: TEST_TOKEN,
-    store: new ReviewStore(openReviewDb(join(dir, "review.db"))),
+    store: new ReviewStore(openReviewDb(":memory:")),
     touch() {},
     end() {
       this.meta = {
