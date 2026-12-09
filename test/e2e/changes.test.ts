@@ -83,9 +83,10 @@ async function open(view: Bun.WebView) {
   );
   await view.evaluate("window.beforeReload = true");
   await view.reload();
+  // Lazy-loaded cards above shift cards below when they render.
   await waitFor(
     view,
-    `!window.beforeReload && document.querySelectorAll(".diff-card").length === 3`,
+    `!window.beforeReload && document.querySelectorAll(".diff-card .markdown, .diff-card .code.diff").length === 3`,
   );
 }
 
