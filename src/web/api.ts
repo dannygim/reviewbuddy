@@ -77,8 +77,8 @@ export const fetchIgnored = (dir: string | null) =>
   );
 export const fetchFile = (path: string) =>
   request<FileView>(`/api/file?path=${encodeURIComponent(path)}`);
-export const rawUrl = (path: string) =>
-  `/api/raw?path=${encodeURIComponent(path)}`;
+export const rawUrl = (path: string, version?: number) =>
+  `/api/raw?path=${encodeURIComponent(path)}${version ? `&v=${version}` : ""}`;
 export const fetchThreads = () => request<Thread[]>("/api/threads");
 /** `&base=<branch>` to compare with a branch instead of HEAD. */
 const baseParam = (base: string | null) =>

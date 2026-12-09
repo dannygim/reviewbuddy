@@ -4,7 +4,7 @@ import type {
   ChangesResponse,
   SessionInfo,
 } from "../shared/api";
-import type { ServerEvent } from "../shared/events";
+import type { Participant, ServerEvent } from "../shared/events";
 import { buildTree, findReadme } from "../shared/tree";
 import {
   ApiError,
@@ -100,8 +100,14 @@ export function App() {
     if (docPath) lastDoc.current = docPath;
   }, [docPath]);
 
+  const changesSeq = useRef(0);
+  const treeSeq = useRef(0);
+  const threadsSeq = useRef(0);
+  const loadSeq = useRef(0);
+
   // The changes against the branch compared with now, and the branches.
   const loadChanges = useCallback(async () => {
+    const seq = ++changesSeq.current;
     const base = baseRef.current;
     const [listed, branches] = await Promise.all([
       fetchChanges(base).then(
@@ -116,21 +122,28 @@ export function App() {
       ),
       fetchBranches(),
     ]);
-    if (base !== baseRef.current) return; // another branch was chosen meanwhile
+    if (seq !== changesSeq.current || base !== baseRef.current) return;
     setListing({ base, ...listed });
     setBranches(branches);
   }, []);
 
+  const loadTree = useCallback(async () => {
+    const seq = ++treeSeq.current;
+    const tree = await fetchTree();
+    if (seq !== treeSeq.current) return;
+    setFiles(tree.files);
+    setTreeVersion((v) => v + 1);
+  }, []);
+
   const refetch = useCallback(async () => {
-    const [tree, threads] = await Promise.all([
-      fetchTree(),
+    const seq = ++threadsSeq.current;
+    const [, threads] = await Promise.all([
+      loadTree(),
       fetchThreads(),
       loadChanges(),
     ]);
-    setFiles(tree.files);
-    setTreeVersion((v) => v + 1);
-    threadStore.replaceAll(threads);
-  }, [loadChanges]);
+    if (seq === threadsSeq.current) threadStore.replaceAll(threads);
+  }, [loadTree, loadChanges]);
 
   // A 401 asks for the PIN; dropping the session also stops the WebSocket.
   const lock = useCallback(() => {
@@ -138,13 +151,24 @@ export function App() {
     setLocked(true);
   }, []);
 
+  const onAuthError = useCallback(
+    (error: unknown) => {
+      if (needsPin(error)) lock();
+    },
+    [lock],
+  );
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     try {
       const session = await fetchSession();
       await refetch();
+      if (seq !== loadSeq.current) return;
+      setError(false);
       setLocked(false);
       setSession(session);
     } catch (error) {
+      if (seq !== loadSeq.current) return;
       if (needsPin(error)) lock();
       else setError(true);
     }
@@ -158,14 +182,13 @@ export function App() {
   useEffect(() => {
     if (baseRef.current === base) return;
     baseRef.current = base;
-    void loadChanges().catch((error) => {
-      if (needsPin(error)) lock();
-    });
-  }, [base, loadChanges, lock]);
+    void loadChanges().catch(onAuthError);
+  }, [base, loadChanges, onAuthError]);
 
   const token = session?.token;
   useEffect(() => {
     if (!token) return;
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const onEvent = (event: ServerEvent) => {
       switch (event.type) {
         case "presence.changed":
@@ -182,40 +205,45 @@ export function App() {
           const { path } = event;
           bumpFileVersion(path);
           setChanged((prev) => new Set(prev).add(path));
-          setTimeout(
-            () =>
+          const prevTimer = timers.get(path);
+          if (prevTimer) clearTimeout(prevTimer);
+          timers.set(
+            path,
+            setTimeout(() => {
+              timers.delete(path);
               setChanged((prev) => {
                 const next = new Set(prev);
                 next.delete(path);
                 return next;
-              }),
-            3000,
+              });
+            }, 3000),
           );
           break;
         }
         case "tree.changed":
-          void fetchTree().then((tree) => setFiles(tree.files));
-          setTreeVersion((v) => v + 1);
+          void loadTree().catch(onAuthError);
           break;
         case "changes.changed":
-          void loadChanges();
+          void loadChanges().catch(onAuthError);
           break;
         case "session.ended":
           setSession((s) => s && { ...s, status: "ended", readOnly: true });
           break;
       }
     };
-    return connectRealtime({
+    const disconnect = connectRealtime({
       token,
       onEvent,
-      onReconnect: () => void refetch(),
+      onReconnect: () => void refetch().catch(onAuthError),
       // After a restart the old cookie is unknown: ask for the new PIN.
-      onDisconnect: () =>
-        void fetchSession().catch((error) => {
-          if (needsPin(error)) lock();
-        }),
+      onDisconnect: () => void fetchSession().catch(onAuthError),
     });
-  }, [token, refetch, loadChanges, lock]);
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      disconnect();
+    };
+  }, [token, refetch, loadTree, loadChanges, onAuthError]);
 
   useEffect(() => {
     if (nickname) announce(nickname, clientId);
@@ -245,10 +273,10 @@ export function App() {
   const people = uniquePeople(participants);
   const others = people.filter((p) => p.clientId !== clientId);
   const viewers = useMemo(() => {
-    const map = new Map<string, string[]>();
+    const map = new Map<string, Participant[]>();
     for (const p of uniquePeople(participants)) {
       if (p.clientId === clientId || !p.path) continue;
-      map.set(p.path, [...(map.get(p.path) ?? []), p.nickname]);
+      map.set(p.path, [...(map.get(p.path) ?? []), p]);
     }
     return map;
   }, [participants]);

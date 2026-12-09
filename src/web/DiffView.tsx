@@ -7,9 +7,9 @@ import { useReviewer } from "./context";
 import { type DiffRow, diffRows, type Revealed } from "./diffRows";
 import { threadStore, useThreads } from "./store";
 import { ThreadView } from "./Thread";
+import { useLineSelection } from "./useLineSelection";
 
 type TextDiff = Extract<FileDiff, { kind: "text" }>;
-type Selection = { anchor: number; start: number; end: number };
 
 /** Hidden unchanged lines revealed per click, unless fewer are left. */
 const STEP = 20;
@@ -31,13 +31,18 @@ export function DiffView({
 }) {
   const reviewer = useReviewer();
   const all = useThreads();
-  const [revealed, setRevealed] = useState<Revealed>({});
-  const [selection, setSelection] = useState<Selection | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [composerOpen, setComposerOpen] = useState(false);
+  const [revealedState, setRevealedState] = useState<{
+    diff: TextDiff;
+    map: Revealed;
+  }>({ diff, map: {} });
+  const revealed = revealedState.diff === diff ? revealedState.map : {};
   const [active, setActive] = useState<string | null>(null);
-  const latest = useRef<Selection | null>(null);
   const table = useRef<HTMLTableElement>(null);
+  const canSelect = commentable && !reviewer.readOnly;
+  const { selection, composerOpen, clear, lineProps } = useLineSelection(
+    canSelect,
+    diff,
+  );
 
   const rows = useMemo(
     () =>
@@ -58,27 +63,14 @@ export function DiffView({
   );
 
   const reveal = (gap: number, side: "top" | "bottom", count: number) =>
-    setRevealed((prev) => {
-      const current = prev[gap] ?? { top: 0, bottom: 0 };
-      return { ...prev, [gap]: { ...current, [side]: current[side] + count } };
+    setRevealedState((prev) => {
+      const map = prev.diff === diff ? prev.map : {};
+      const current = map[gap] ?? { top: 0, bottom: 0 };
+      return {
+        diff,
+        map: { ...map, [gap]: { ...current, [side]: current[side] + count } },
+      };
     });
-
-  const select = (line: number, extend: boolean) => {
-    const anchor = extend && selection ? selection.anchor : line;
-    const next = {
-      anchor,
-      start: Math.min(anchor, line),
-      end: Math.max(anchor, line),
-    };
-    latest.current = next;
-    setSelection(next);
-  };
-
-  const clear = () => {
-    latest.current = null;
-    setSelection(null);
-    setComposerOpen(false);
-  };
 
   // Comments line up with the first shown line of their range.
   const firstShown = (start: number, end: number) =>
@@ -136,29 +128,8 @@ export function DiffView({
     });
   }
 
-  const canSelect = commentable && !reviewer.readOnly;
   const newNumber = (line: number) => (
-    <td
-      className="code-ln"
-      onMouseDown={
-        canSelect
-          ? (event) => {
-              event.preventDefault(); // no text selection while dragging
-              select(line, event.shiftKey);
-              setDragging(true);
-              window.addEventListener(
-                "mouseup",
-                () => {
-                  setDragging(false);
-                  setComposerOpen(latest.current !== null);
-                },
-                { once: true },
-              );
-            }
-          : undefined
-      }
-      onMouseEnter={dragging ? () => select(line, true) : undefined}
-    >
+    <td className="code-ln" {...lineProps(line)}>
       {line}
     </td>
   );

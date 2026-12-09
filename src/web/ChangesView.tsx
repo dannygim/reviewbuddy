@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BranchesResponse, ChangedFile, FileDiff } from "../shared/api";
 import { fetchDiff } from "./api";
 import { DiffView } from "./DiffView";
@@ -64,6 +64,45 @@ export function ChangesView({
     );
   }, [reveal]);
 
+  const sectionRef = useRef<HTMLElement>(null);
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const pendingRef = useRef(new Map<Element, () => void>());
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const cb = pendingRef.current.get(entry.target);
+          if (!cb) continue;
+          pendingRef.current.delete(entry.target);
+          io.unobserve(entry.target);
+          cb();
+        }
+      },
+      {
+        root: sectionRef.current?.closest(".app-main") ?? null,
+        rootMargin: "400px 0px",
+      },
+    );
+    observerRef.current = io;
+    for (const el of pendingRef.current.keys()) io.observe(el);
+    return () => {
+      io.disconnect();
+      observerRef.current = null;
+    };
+  }, []);
+
+  const observeCard = useCallback((el: Element, onEnter: () => void) => {
+    pendingRef.current.set(el, onEnter);
+    observerRef.current?.observe(el);
+    return () => {
+      pendingRef.current.delete(el);
+      observerRef.current?.unobserve(el);
+    };
+  }, []);
+
   const additions = files.reduce((n, f) => n + (f.additions ?? 0), 0);
   const deletions = files.reduce((n, f) => n + (f.deletions ?? 0), 0);
   const listed = [...branches.local, ...branches.remote];
@@ -78,7 +117,7 @@ export function ChangesView({
       </optgroup>
     );
   return (
-    <section className="viewer changes">
+    <section ref={sectionRef} className="viewer changes">
       <header className="viewer-header">
         <span className="changes-summary">
           <label className="changes-base">
@@ -125,6 +164,7 @@ export function ChangesView({
           base={base}
           file={file}
           open={isOpen(file)}
+          observe={observeCard}
           onOpen={(open) => setOpen(file, open)}
           viewed={viewed.has(file.path)}
           onViewed={(value) => {
@@ -143,6 +183,7 @@ function DiffCard({
   base,
   file,
   open,
+  observe,
   onOpen,
   viewed,
   onViewed,
@@ -150,17 +191,29 @@ function DiffCard({
   base: string | null;
   file: ChangedFile;
   open: boolean;
+  observe: (el: Element, onEnter: () => void) => () => void;
   onOpen: (open: boolean) => void;
   viewed: boolean;
   onViewed: (viewed: boolean) => void;
 }) {
+  const cardRef = useRef<HTMLElement>(null);
   const [state, setState] = useState<State>(null);
   const [mode, setMode] = useState<"rich" | "source">("rich");
+  const [near, setNear] = useState(
+    () => typeof IntersectionObserver === "undefined",
+  );
 
-  // Fetched when opened, and again when the change changes; the old diff
-  // stays until the new one arrives, so the scroll position is kept.
   useEffect(() => {
-    if (!open) return;
+    if (!open || near) return;
+    const el = cardRef.current;
+    if (!el) return;
+    return observe(el, () => setNear(true));
+  }, [open, near, observe]);
+
+  // Fetched when opened near the viewport, and again when the change changes;
+  // the old diff stays until the new one arrives, so the scroll position is kept.
+  useEffect(() => {
+    if (!open || !near) return;
     let cancelled = false;
     fetchDiff(file.path, base).then(
       (diff) => cancelled || setState({ diff }),
@@ -169,7 +222,7 @@ function DiffCard({
     return () => {
       cancelled = true;
     };
-  }, [open, base, file.path, file.version]);
+  }, [open, near, base, file.path, file.version]);
 
   const diff = state && "diff" in state ? state.diff : null;
   const rich =
@@ -178,7 +231,7 @@ function DiffCard({
     file.status !== "deleted";
   const label = STATUS_LABELS[file.status];
   return (
-    <article className="diff-card" data-diff-path={file.path}>
+    <article ref={cardRef} className="diff-card" data-diff-path={file.path}>
       <header className="diff-card-header">
         <button
           className="diff-card-toggle"

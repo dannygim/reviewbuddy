@@ -5,8 +5,7 @@ import { Composer } from "./Composer";
 import { useReviewer } from "./context";
 import { threadStore, useThreads } from "./store";
 import { ThreadView } from "./Thread";
-
-type Selection = { anchor: number; start: number; end: number };
+import { useLineSelection } from "./useLineSelection";
 
 /**
  * Source lines with a line-number gutter. Click a number to select a line,
@@ -21,36 +20,16 @@ export function CodeView({
 }) {
   const reviewer = useReviewer();
   const all = useThreads();
-  const [selection, setSelection] = useState<Selection | null>(null);
-  const [dragging, setDragging] = useState(false);
-  // The composer opens once the mouse button is released, not while a range
-  // is still being dragged.
-  const [composerOpen, setComposerOpen] = useState(false);
   const [active, setActive] = useState<string | null>(null);
-  const latest = useRef<Selection | null>(null);
   const table = useRef<HTMLTableElement>(null);
+  const { selection, composerOpen, clear, lineProps } = useLineSelection(
+    !reviewer.readOnly,
+  );
 
   const threads = useMemo(
     () => all.filter((t) => t.path === path),
     [all, path],
   );
-
-  const select = (line: number, extend: boolean) => {
-    const anchor = extend && selection ? selection.anchor : line;
-    const next = {
-      anchor,
-      start: Math.min(anchor, line),
-      end: Math.max(anchor, line),
-    };
-    latest.current = next;
-    setSelection(next);
-  };
-
-  const clear = () => {
-    latest.current = null;
-    setSelection(null);
-    setComposerOpen(false);
-  };
 
   // Lines past the end (the file got shorter) use the last line.
   const row = (line: number) => () =>
@@ -111,29 +90,7 @@ export function CodeView({
         data-line={line}
         className={selected ? "selected" : undefined}
       >
-        <td
-          className="code-ln"
-          onMouseDown={
-            reviewer.readOnly
-              ? undefined
-              : (event) => {
-                  event.preventDefault(); // no text selection while dragging
-                  select(line, event.shiftKey);
-                  setDragging(true);
-                  // Registered here, not in an effect, so a quick click's
-                  // mouseup cannot arrive before the listener exists.
-                  window.addEventListener(
-                    "mouseup",
-                    () => {
-                      setDragging(false);
-                      setComposerOpen(latest.current !== null);
-                    },
-                    { once: true },
-                  );
-                }
-          }
-          onMouseEnter={dragging ? () => select(line, true) : undefined}
-        >
+        <td className="code-ln" {...lineProps(line)}>
           {line}
         </td>
         {/* Server-rendered: Shiki tokens with escaped text. */}
