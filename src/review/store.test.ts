@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,7 +51,7 @@ describe("openReviewDb", () => {
     const path = join(base, "fresh.db");
     const fresh = openReviewDb(path);
     expect(fresh.query("PRAGMA user_version").get()).toEqual({
-      user_version: 1,
+      user_version: 2,
     });
     expect(fresh.query("PRAGMA journal_mode").get()).toEqual({
       journal_mode: "wal",
@@ -60,6 +60,55 @@ describe("openReviewDb", () => {
     fresh.close();
     // Opening again does not re-run migrations.
     openReviewDb(path).close();
+  });
+
+  test("migrates a v1 database to v2 with ignored defaulting to false", () => {
+    const path = join(base, "v1.db");
+    const legacy = new Database(path);
+    legacy.exec(`
+      CREATE TABLE threads (
+        id           TEXT PRIMARY KEY,
+        file_path    TEXT NOT NULL,
+        start_line   INTEGER NOT NULL,
+        end_line     INTEGER NOT NULL,
+        anchor_text  TEXT NOT NULL,
+        file_sha     TEXT NOT NULL,
+        origin_view  TEXT NOT NULL,
+        status       TEXT NOT NULL DEFAULT 'open',
+        outdated     INTEGER NOT NULL DEFAULT 0,
+        created_by   TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        resolved_by  TEXT,
+        resolved_at  TEXT,
+        exported_at  TEXT
+      );
+      CREATE TABLE comments (
+        id          TEXT PRIMARY KEY,
+        thread_id   TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        author      TEXT NOT NULL,
+        client_id   TEXT NOT NULL,
+        body        TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT
+      );
+      INSERT INTO threads (id, file_path, start_line, end_line, anchor_text, file_sha, origin_view, created_by, created_at)
+      VALUES ('t1', 'a.md', 1, 1, 'hi', 'sha', 'source', 'Alice', '2026-10-23T06:00:00Z');
+      INSERT INTO comments (id, thread_id, author, client_id, body, created_at)
+      VALUES ('c1', 't1', 'Alice', 'c-alice', 'hello', '2026-10-23T06:00:00Z');
+      PRAGMA user_version = 1;
+    `);
+    legacy.close();
+
+    const migrated = openReviewDb(path);
+    expect(migrated.query("PRAGMA user_version").get()).toEqual({
+      user_version: 2,
+    });
+    expect(new ReviewStore(migrated).getThread("t1")).toMatchObject({
+      id: "t1",
+      ignored: false,
+      comments: [{ id: "c1", body: "hello" }],
+    });
+    migrated.close();
   });
 });
 
@@ -77,6 +126,7 @@ describe("ReviewStore", () => {
       createdBy: "Alice",
       resolvedBy: null,
       exportedAt: null,
+      ignored: false,
       comments: [
         {
           author: "Alice",
@@ -88,6 +138,22 @@ describe("ReviewStore", () => {
     });
     expect(thread.comments[0]!.threadId).toBe(thread.id);
     expect(store.getThread(thread.id)).toEqual(thread);
+  });
+
+  test("persists ignored when creating a thread on an ignored file", () => {
+    const thread = store.createThread({
+      path: ".env",
+      startLine: 1,
+      endLine: 1,
+      anchorText: "SECRET=1",
+      fileSha: "abc",
+      originView: "source",
+      ignored: true,
+      body: "Do not commit",
+      ...alice,
+    });
+    expect(thread.ignored).toBe(true);
+    expect(store.getThread(thread.id).ignored).toBe(true);
   });
 
   test("lists threads by path and line, optionally for one file", () => {

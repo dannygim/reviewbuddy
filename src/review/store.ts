@@ -21,6 +21,7 @@ export type ThreadInput = CommentInput & {
   anchorText: string;
   fileSha: string;
   originView: Thread["originView"];
+  ignored?: boolean;
 };
 
 type ThreadRow = {
@@ -32,6 +33,7 @@ type ThreadRow = {
   origin_view: Thread["originView"];
   status: Thread["status"];
   outdated: number;
+  ignored: number;
   created_by: string;
   created_at: string;
   resolved_by: string | null;
@@ -118,8 +120,8 @@ export class ReviewStore {
     this.db.transaction(() => {
       this.db
         .query(
-          `INSERT INTO threads (id, file_path, start_line, end_line, anchor_text, file_sha, origin_view, created_by, created_at)
-           VALUES ($id, $path, $start, $end, $anchor, $sha, $view, $author, $now)`,
+          `INSERT INTO threads (id, file_path, start_line, end_line, anchor_text, file_sha, origin_view, ignored, created_by, created_at)
+           VALUES ($id, $path, $start, $end, $anchor, $sha, $view, $ignored, $author, $now)`,
         )
         .run({
           id,
@@ -129,6 +131,7 @@ export class ReviewStore {
           anchor: input.anchorText,
           sha: input.fileSha,
           view: input.originView,
+          ignored: input.ignored ? 1 : 0,
           author: input.author,
           now,
         });
@@ -281,6 +284,7 @@ export class ReviewStore {
       originView: row.origin_view,
       status: row.status,
       outdated: row.outdated === 1,
+      ignored: row.ignored === 1,
       createdBy: row.created_by,
       createdAt: row.created_at,
       resolvedBy: row.resolved_by,

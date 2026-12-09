@@ -30,6 +30,7 @@ const MIGRATIONS = [
    );
    CREATE INDEX idx_threads_file ON threads (file_path, start_line);
    CREATE INDEX idx_comments_thread ON comments (thread_id, created_at);`,
+  `ALTER TABLE threads ADD COLUMN ignored INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openReviewDb(path: string): Database {

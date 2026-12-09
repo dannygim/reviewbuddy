@@ -96,6 +96,7 @@ test("the owner shows ignored files, opens one and comments on it", async () => 
   await using view = await joinAs("Alice", "README.md");
   await waitFor(view, has('[data-path="README.md"]'));
   await waitFor(view, has(BUTTON));
+  expect(await view.evaluate(has('[data-action="end-session"]'))).toBe(true);
   expect(await pressed(view)).toBe("false");
   expect(await view.evaluate(has(".tree-ignored"))).toBe(false);
 
@@ -172,6 +173,7 @@ test("participants get no ignored files and only read their threads", async () =
   await using view = await joinAs("Bob", "README.md", "localhost");
   await waitFor(view, has('[data-path="README.md"]'));
   expect(await view.evaluate(has(BUTTON))).toBe(false);
+  expect(await view.evaluate(has('[data-action="end-session"]'))).toBe(false);
 
   // The thread is listed but cannot be opened, and nothing can be copied.
   await view.click('[data-action="review"]');
