@@ -101,4 +101,26 @@ describe("renderMarkdownDiff", () => {
     expect(after).toContain("<td>2</td>");
     expect(after).toContain("data-src-start");
   });
+
+  test("treats CRLF and LF identical Markdown as unchanged", async () => {
+    const lf = "# Title\n\nBody\n\n- a\n- b\n";
+    const crlf = lf.replaceAll("\n", "\r\n");
+    const html = await diff(crlf, lf);
+    expect(html).toBe(await renderMarkdown(lf, options));
+    expect(html).not.toContain("diff-block");
+  });
+
+  test("diffs only the changed block when comparing CRLF and LF", async () => {
+    const before = "# Title\r\n\r\nUnchanged\r\n\r\n- same\r\n- old word\r\n";
+    const after = "# Title\n\nUnchanged\n\n- same\n- new word\n";
+    const html = await diff(before, after);
+    expect(wrapped(html, "diff-block diff-del")).toEqual([]);
+    expect(wrapped(html, "diff-block diff-add")).toEqual([]);
+    const mods = wrapped(html, "diff-block diff-mod");
+    expect(mods).toHaveLength(1);
+    expect(mods[0]).toContain(
+      '<li data-src-start="5" data-src-end="5">same</li>',
+    );
+    expect(mods[0]).toContain("<del>old</del><ins>new</ins> word");
+  });
 });

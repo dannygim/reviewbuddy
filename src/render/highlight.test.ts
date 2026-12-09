@@ -36,6 +36,32 @@ describe("highlightLines", () => {
     expect(await highlightLines(["<a href='x'>&</a>"], "text")).toEqual([
       "&lt;a href=&#39;x&#39;&gt;&amp;&lt;/a&gt;",
     ]);
+    expect(
+      await highlightLines(["<script>x</script>"], "unknown-lang", [[[8, 9]]]),
+    ).toEqual([
+      '&lt;script&gt;<span class="diff-word">x</span>&lt;/script&gt;',
+    ]);
+  });
+
+  test("loads requested languages concurrently and highlights embedded grammars", async () => {
+    const [goA, goB, vue, md] = await Promise.all([
+      highlightLines(["package main"], "go"),
+      highlightLines(["func main() {}"], "go"),
+      highlightLines(
+        [
+          "<template><p>{{ n }}</p></template>",
+          "<script>const n = 1;</script>",
+        ],
+        "vue",
+      ),
+      highlightLines(["```ts", "const x = 1;", "```"], "markdown"),
+    ]);
+    expect(goA[0]).toContain("package");
+    expect(goB[0]).toContain("func");
+    expect(vue).toHaveLength(2);
+    expect(vue[1]).toContain("const");
+    expect(md).toHaveLength(3);
+    expect(md[1]).toContain("const");
   });
 });
 

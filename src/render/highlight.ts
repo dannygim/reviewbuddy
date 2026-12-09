@@ -50,17 +50,42 @@ export const LANGUAGE_MODULES = {
 };
 
 let highlighter: Promise<HighlighterCore> | undefined;
+const loadedLangs = new Map<string, Promise<boolean>>();
 
 function getHighlighter(): Promise<HighlighterCore> {
-  highlighter ??= createHighlighterCore({
-    themes: [
-      import("shiki/themes/github-light.mjs"),
-      import("shiki/themes/github-dark.mjs"),
-    ],
-    langs: Object.values(LANGUAGE_MODULES).map((load) => load()),
-    engine: createOnigurumaEngine(import("shiki/wasm")),
-  });
+  if (!highlighter) {
+    highlighter = createHighlighterCore({
+      themes: [
+        import("shiki/themes/github-light.mjs"),
+        import("shiki/themes/github-dark.mjs"),
+      ],
+      langs: [],
+      engine: createOnigurumaEngine(import("shiki/wasm")),
+    }).catch((err) => {
+      highlighter = undefined;
+      loadedLangs.clear();
+      throw err;
+    });
+  }
   return highlighter;
+}
+
+function ensureLanguage(hl: HighlighterCore, lang: string): Promise<boolean> {
+  const cached = loadedLangs.get(lang);
+  if (cached) return cached;
+  if (!Object.hasOwn(LANGUAGE_MODULES, lang)) return Promise.resolve(false);
+  const load = LANGUAGE_MODULES[lang as keyof typeof LANGUAGE_MODULES];
+  const promise = (async () => {
+    try {
+      await hl.loadLanguage(load());
+      return true;
+    } catch (err) {
+      loadedLangs.delete(lang);
+      throw err;
+    }
+  })();
+  loadedLangs.set(lang, promise);
+  return promise;
 }
 
 /** Splits text into lines; a final newline does not start an extra line. */
@@ -79,8 +104,10 @@ export async function highlightLines(
   lang: string,
   marks: (Range[] | undefined)[] = [],
 ): Promise<string[]> {
-  if (lang === "text") return lines.map((line, i) => mark(line, marks[i]));
+  const plain = () => lines.map((line, i) => mark(line, marks[i]));
+  if (lang === "text" || !Object.hasOwn(LANGUAGE_MODULES, lang)) return plain();
   const hl = await getHighlighter();
+  if (!(await ensureLanguage(hl, lang))) return plain();
   const { tokens } = hl.codeToTokens(lines.join("\n"), {
     lang,
     themes: { light: "github-light", dark: "github-dark" },

@@ -29,20 +29,32 @@ export function diffSequences<T>(
     endA--;
     endB--;
   }
-  const middle = shortestPath(
-    a.slice(start, endA),
-    b.slice(start, endB),
-    maxCost,
-  ) ?? [
-    ...Array<Op>(endA - start).fill("delete"),
-    ...Array<Op>(endB - start).fill("insert"),
-  ];
-  const ops: Op[] = [
-    ...Array<Op>(start).fill("equal"),
-    ...middle,
-    ...Array<Op>(a.length - endA).fill("equal"),
-  ];
-  return toRuns(ops);
+  const runs: Edit[] = [];
+  if (start > 0) runs.push({ type: "equal", a: 0, b: 0, count: start });
+  if (endA > start || endB > start) {
+    const middle = shortestPath(
+      a.slice(start, endA),
+      b.slice(start, endB),
+      maxCost,
+    );
+    if (middle === null) {
+      if (endA > start) {
+        runs.push({ type: "delete", a: start, b: start, count: endA - start });
+      }
+      if (endB > start) {
+        runs.push({ type: "insert", a: endA, b: start, count: endB - start });
+      }
+    } else {
+      // Because `start` / `end` consumed the full common prefix and suffix,
+      // `middle` never starts or ends with an equal operation.
+      pushRuns(runs, middle, start, start);
+    }
+  }
+  const suffix = a.length - endA;
+  if (suffix > 0) {
+    runs.push({ type: "equal", a: endA, b: endB, count: suffix });
+  }
+  return runs;
 }
 
 function shortestPath<T>(a: T[], b: T[], maxCost: number): Op[] | null {
@@ -102,11 +114,8 @@ function backtrack(trace: Int32Array[], n: number, m: number): Op[] {
   return ops.reverse();
 }
 
-/** Groups single-element operations into runs, deletes before inserts. */
-function toRuns(ops: Op[]): Edit[] {
-  const runs: Edit[] = [];
-  let a = 0;
-  let b = 0;
+/** Appends single-element operations as runs starting at `(a, b)`, deletes before inserts. */
+function pushRuns(runs: Edit[], ops: Op[], a: number, b: number): void {
   let i = 0;
   while (i < ops.length) {
     if (ops[i] === "equal") {
@@ -133,5 +142,4 @@ function toRuns(ops: Op[]): Edit[] {
     a += deleted;
     b += inserted;
   }
-  return runs;
 }
