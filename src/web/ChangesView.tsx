@@ -263,6 +263,8 @@ function CardBody({
   const { diff } = state;
   if (diff.kind === "binary")
     return <p className="viewer-note">Binary file not shown.</p>;
+  if (diff.kind === "too-large")
+    return <p className="viewer-note">This file is too large to display.</p>;
   if (rich) return <MarkdownPreview path={file.path} html={diff.richHtml!} />;
   if (diff.changes.length === 0) {
     return <p className="viewer-note">No changes to the content.</p>;

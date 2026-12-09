@@ -45,4 +45,20 @@ describe("resolveFile", () => {
       expect(resolveFile(root, index, path)).toBeNull();
     },
   );
+
+  test("rejects symlinks to directories or FIFOs inside the root", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "reviewbuddy-r2-")));
+    try {
+      mkdirSync(join(dir, "sub"), { recursive: true });
+      writeFileSync(join(dir, "sub/file.txt"), "hi");
+      expect(Bun.spawnSync(["mkfifo", join(dir, "pipe")]).exitCode).toBe(0);
+      symlinkSync("sub", join(dir, "sub-link"));
+      symlinkSync("pipe", join(dir, "pipe-link"));
+      const idx = await FileIndex.create(dir);
+      expect(resolveFile(dir, idx, "sub-link")).toBeNull();
+      expect(resolveFile(dir, idx, "pipe-link")).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

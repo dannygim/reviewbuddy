@@ -8,6 +8,7 @@ import {
   statSync,
 } from "node:fs";
 import { dirname, join, sep } from "node:path";
+import { gitText } from "../diff/git";
 import { compareTreePaths } from "../shared/tree";
 
 export type ListOptions = { exclude?: string[] };
@@ -28,6 +29,8 @@ export async function listFiles(
 export class FileIndex {
   #paths: string[];
   #set: Set<string>;
+  #exclude: Ignore;
+  #version = 0;
 
   private constructor(
     readonly root: string,
@@ -36,6 +39,7 @@ export class FileIndex {
   ) {
     this.#paths = paths;
     this.#set = new Set(paths);
+    this.#exclude = ignore().add(options.exclude ?? []);
   }
 
   static async create(
@@ -49,18 +53,17 @@ export class FileIndex {
     return this.#paths;
   }
 
+  get version(): number {
+    return this.#version;
+  }
+
   has(path: string): boolean {
     return this.#set.has(path);
   }
 
   /** Whether a path is never listed: inside .git/ or matched by viewer.exclude. */
   excludes(path: string): boolean {
-    return (
-      isDotGit(path) ||
-      ignore()
-        .add(this.options.exclude ?? [])
-        .ignores(path)
-    );
+    return isDotGit(path) || this.#exclude.ignores(path);
   }
 
   /**
@@ -97,6 +100,10 @@ export class FileIndex {
       return null; // missing or not a directory
     }
     return entries
+      .filter(
+        (entry) =>
+          entry.isDirectory() || entry.isFile() || entry.isSymbolicLink(),
+      )
       .map((entry) => dir + entry.name + (entry.isDirectory() ? "/" : ""))
       .filter((path) => !this.excludes(path))
       .sort(compareTreePaths);
@@ -116,7 +123,8 @@ export class FileIndex {
     try {
       if (realpathSync(dirname(abs)) !== dirname(abs)) return false;
       const real = realpathSync(abs);
-      return real.startsWith(this.root + sep) && !statSync(real).isDirectory();
+      const rootPrefix = this.root.endsWith(sep) ? this.root : this.root + sep;
+      return real.startsWith(rootPrefix) && statSync(real).isFile();
     } catch {
       return false;
     }
@@ -131,6 +139,7 @@ export class FileIndex {
     if (changed) {
       this.#paths = next;
       this.#set = new Set(next);
+      this.#version++;
     }
     return changed;
   }
@@ -147,32 +156,13 @@ function isPlainPath(path: string): boolean {
     .every((part) => part !== "" && part !== "." && part !== "..");
 }
 
-async function run(args: string[]): Promise<string | null> {
-  try {
-    const proc = Bun.spawn(args, { stdout: "pipe", stderr: "ignore" });
-    const out = await new Response(proc.stdout).text();
-    return (await proc.exited) === 0 ? out : null;
-  } catch {
-    return null; // `git` is not installed
-  }
-}
-
 export async function isInsideGitWorkTree(root: string): Promise<boolean> {
-  const out = await run([
-    "git",
-    "-C",
-    root,
-    "rev-parse",
-    "--is-inside-work-tree",
-  ]);
+  const out = await gitText(root, ["rev-parse", "--is-inside-work-tree"]);
   return out?.trim() === "true";
 }
 
 async function gitFiles(root: string): Promise<string[]> {
-  const out = await run([
-    "git",
-    "-C",
-    root,
+  const out = await gitText(root, [
     "ls-files",
     "--cached",
     "--others",
@@ -183,17 +173,13 @@ async function gitFiles(root: string): Promise<string[]> {
   // ls-files also reports files deleted from the work tree and submodule directories.
   return [...paths].filter((path) => {
     const stat = lstatSync(join(root, path), { throwIfNoEntry: false });
-    return stat !== undefined && !stat.isDirectory();
+    return stat !== undefined && (stat.isFile() || stat.isSymbolicLink());
   });
 }
 
 // Only ignored paths, with ignored directories folded ("dist/").
 async function gitIgnored(root: string): Promise<string[]> {
-  const out = await run([
-    "git",
-    "--no-optional-locks",
-    "-C",
-    root,
+  const out = await gitText(root, [
     "ls-files",
     "--others",
     "--ignored",
@@ -230,7 +216,7 @@ function walk(root: string): { files: string[]; ignored: string[] } {
         if (entry.name === ".git") continue;
         if (isIgnored(`${path}/`, scoped)) ignored.push(`${path}/`);
         else visit(path, scoped);
-      } else {
+      } else if (entry.isFile() || entry.isSymbolicLink()) {
         (isIgnored(path, scoped) ? ignored : files).push(path);
       }
     }

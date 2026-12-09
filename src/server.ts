@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type AccessGate, authCookie, authCookieName } from "./auth";
 import { BaseError, type Branch, listBranches } from "./diff/branches";
-import { listChanges, readWorkTree } from "./diff/changes";
+import { listChanges, readWorkTree, workTreeStat } from "./diff/changes";
 import { gitDirsOutside } from "./diff/git";
 import { renderDiff } from "./diff/file-diff";
 import type { FileIndex } from "./files/file-index";
@@ -10,7 +10,12 @@ import { resolveFile } from "./files/resolve";
 import { errorResponse, type Handler } from "./http";
 import { DEFAULT_PROMPT_OPTIONS, type PromptOptions } from "./prompt/format";
 import { Hub, type SocketData } from "./realtime/hub";
-import { isImagePath, renderFile } from "./render/file-view";
+import {
+  FileViewCache,
+  isImagePath,
+  MAX_FILE_BYTES,
+  renderFile,
+} from "./render/file-view";
 import { splitLines } from "./render/highlight";
 import { type Body, InputError } from "./review/input";
 import { reviewRoutes, withIgnored } from "./review/routes";
@@ -21,6 +26,7 @@ import type { SessionMeta } from "./session/session";
 import type {
   BranchesResponse,
   ChangesResponse,
+  FileDiff,
   Health,
   IgnoredTreeResponse,
   SessionInfo,
@@ -99,6 +105,7 @@ export function startServer(options: ServerOptions): AppServer {
 function listen(options: ServerOptions, port: number): AppServer {
   const { root, index: files, session, access } = options;
   const hub = new Hub((path) => !files.has(path));
+  const fileCache = new FileViewCache();
   // Open without the PIN (to find a running server), so no root path.
   const health: Health = {
     name: "reviewbuddy",
@@ -328,12 +335,21 @@ function listen(options: ServerOptions, port: number): AppServer {
       "/api/file": guard(async (req) => {
         const { path, abs } = fileFrom(req);
         if (!abs) return errorResponse(404, "File not found");
-        return Response.json(
-          await renderFile(abs, path, {
-            maxHighlightBytes: options.maxHighlightBytes,
-            isListed: (p) => files.has(p),
-          }),
-        );
+        try {
+          return Response.json(
+            await renderFile(abs, path, {
+              maxHighlightBytes: options.maxHighlightBytes,
+              isListed: (p) => files.has(p),
+              cache: fileCache,
+              treeVersion: files.version,
+            }),
+          );
+        } catch (error) {
+          if ((error as { code?: string }).code === "ENOENT") {
+            return errorResponse(404, "File not found");
+          }
+          throw error;
+        }
       }),
       "/api/branches": guard(async () => {
         const branches = await listBranches(root);
@@ -355,12 +371,20 @@ function listen(options: ServerOptions, port: number): AppServer {
           const change = (await currentChanges(base)).files.find(
             (f) => f.path === path,
           );
+          if (!change) return errorResponse(404, "File not found");
           // Only listed files, and a symlink as its target path (never the file it points to).
           const bytes =
-            change?.status === "deleted"
+            change.status === "deleted"
               ? null
               : readWorkTree(root, files, path);
-          if (!change || (change.status !== "deleted" && !bytes)) {
+          if (change.status !== "deleted" && !bytes) {
+            const stat = workTreeStat(root, files, path);
+            if (stat && stat.size > MAX_FILE_BYTES) {
+              return Response.json({
+                kind: "too-large",
+                path,
+              } satisfies FileDiff);
+            }
             return errorResponse(404, "File not found");
           }
           return Response.json(
@@ -376,6 +400,12 @@ function listen(options: ServerOptions, port: number): AppServer {
         const { path, abs } = fileFrom(req);
         if (!abs || !isImagePath(path))
           return errorResponse(404, "File not found");
+        try {
+          if (!statSync(abs).isFile())
+            return errorResponse(404, "File not found");
+        } catch {
+          return errorResponse(404, "File not found");
+        }
         return new Response(Bun.file(abs), { headers: RAW_HEADERS });
       }),
       ...reviewRoutes({

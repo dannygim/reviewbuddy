@@ -136,4 +136,48 @@ describe("file API", () => {
     const res = await get("/api/tree", { Host: "evil.example" });
     expect(res.status).toBe(403);
   });
+
+  test("returns 404 when a listed file is deleted before refresh, and updates Markdown links after refresh", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "reviewbuddy-race-")));
+    try {
+      writeFileSync(join(dir, "doc.md"), "[target](target.md)\n");
+      writeFileSync(join(dir, "gone.ts"), "export const x = 1;\n");
+      writeFileSync(join(dir, "gone.png"), new Uint8Array([137, 80, 78, 71]));
+      const localIndex = await FileIndex.create(dir);
+      const server = startServer({
+        root: dir,
+        host: "127.0.0.1",
+        port: 0,
+        strictPort: true,
+        index: localIndex,
+        allowedHosts: [],
+        maxHighlightBytes: 2_000_000,
+        session: testSession(),
+      });
+      servers.push(server);
+
+      const first = (await (
+        await fetch(new URL("/api/file?path=doc.md", server.url))
+      ).json()) as { previewHtml: string };
+      expect(first.previewHtml).toContain('href="target.md"');
+
+      writeFileSync(join(dir, "target.md"), "# Target\n");
+      expect(await localIndex.refresh()).toBe(true);
+      const second = (await (
+        await fetch(new URL("/api/file?path=doc.md", server.url))
+      ).json()) as { previewHtml: string };
+      expect(second.previewHtml).toContain('href="#/doc/target.md"');
+
+      rmSync(join(dir, "gone.ts"));
+      rmSync(join(dir, "gone.png"));
+      expect(
+        (await fetch(new URL("/api/file?path=gone.ts", server.url))).status,
+      ).toBe(404);
+      expect(
+        (await fetch(new URL("/api/raw?path=gone.png", server.url))).status,
+      ).toBe(404);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

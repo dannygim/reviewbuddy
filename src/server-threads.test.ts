@@ -182,6 +182,47 @@ describe("thread API", () => {
         .status,
     ).toBe(404);
   });
+
+  test("returns 400 Unknown file when a listed file is deleted before refresh", async () => {
+    const dir = realpathSync(
+      mkdtempSync(join(tmpdir(), "reviewbuddy-threads-race-")),
+    );
+    try {
+      writeFileSync(join(dir, "gone.md"), "line\n");
+      const localIndex = await FileIndex.create(dir);
+      const localServer = startServer({
+        root: dir,
+        host: "127.0.0.1",
+        port: 0,
+        strictPort: true,
+        index: localIndex,
+        allowedHosts: [],
+        maxHighlightBytes: 2_000_000,
+        session: testSession(),
+      });
+      servers.push(localServer);
+      rmSync(join(dir, "gone.md"));
+
+      const res = await send(
+        "POST",
+        "/api/threads",
+        {
+          path: "gone.md",
+          startLine: 1,
+          endLine: 1,
+          originView: "source",
+          body: "x",
+          ...alice,
+        },
+        {},
+        localServer,
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Unknown file: gone.md" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("write protection", () => {

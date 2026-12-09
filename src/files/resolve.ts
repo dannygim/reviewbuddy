@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { FileIndex } from "./file-index";
 
@@ -20,8 +20,10 @@ export function resolveFile(
   let real: string;
   try {
     real = realpathSync(join(root, path));
+    if (!statSync(real).isFile()) return null;
   } catch {
     return null;
   }
-  return real.startsWith(root + sep) ? real : null;
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  return real.startsWith(prefix) ? real : null;
 }

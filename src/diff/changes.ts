@@ -1,7 +1,8 @@
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type FileIndex, isInsideGitWorkTree } from "../files/file-index";
 import { resolveFile } from "../files/resolve";
+import { MAX_FILE_BYTES } from "../render/file-view";
 import { splitLines } from "../render/highlight";
 import type { ChangedFile, ChangesResponse } from "../shared/api";
 import { compareTreePaths } from "../shared/tree";
@@ -53,12 +54,14 @@ export async function listChanges(
 
 /**
  * The work-tree side of a change as Git compares it: a symlink's target path,
- * never the file it points to. Null when the file is gone or not listed.
+ * never the file it points to. Null when the file is gone, over `maxBytes`,
+ * or not listed.
  */
 export function readWorkTree(
   root: string,
   index: FileIndex,
   path: string,
+  maxBytes = MAX_FILE_BYTES,
 ): Uint8Array | null {
   const abs = join(root, path);
   try {
@@ -66,9 +69,27 @@ export function readWorkTree(
       return index.has(path) ? readlinkSync(abs, { encoding: "buffer" }) : null;
     }
     const real = resolveFile(root, index, path);
-    return real ? readFileSync(real) : null;
+    if (!real || statSync(real).size > maxBytes) return null;
+    return readFileSync(real);
   } catch {
     return null; // deleted since git listed it
+  }
+}
+
+export function workTreeStat(
+  root: string,
+  index: FileIndex,
+  path: string,
+): { size: number; mtimeMs: number } | null {
+  const abs = join(root, path);
+  try {
+    if (lstatSync(abs).isSymbolicLink()) return null;
+    const real = resolveFile(root, index, path);
+    if (!real) return null;
+    const stat = statSync(real);
+    return { size: stat.size, mtimeMs: stat.mtimeMs };
+  } catch {
+    return null;
   }
 }
 
@@ -182,7 +203,26 @@ async function withVersion(
     };
   }
   const bytes = readWorkTree(root, index, entry.path);
-  if (!bytes) return null;
+  if (!bytes) {
+    const stat = workTreeStat(root, index, entry.path);
+    if (!stat || stat.size <= MAX_FILE_BYTES) return null;
+    const additions = entry.additions ?? null;
+    const deletions = entry.deletions ?? null;
+    return {
+      ...file,
+      additions,
+      deletions,
+      version: [
+        entry.status,
+        entry.oldPath,
+        base,
+        additions,
+        deletions,
+        stat.mtimeMs,
+        stat.size,
+      ].join(":"),
+    };
+  }
   let { additions, deletions } = entry;
   if (additions === undefined) {
     const old = base
