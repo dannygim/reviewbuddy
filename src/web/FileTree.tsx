@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { Participant } from "../shared/events";
 import {
   ancestorDirs,
   buildTree,
@@ -16,8 +17,8 @@ type Props = {
   selected: string | null;
   /** Number of open and resolved threads per file. */
   threads: Map<string, ThreadCounts>;
-  /** Nicknames of the other people viewing each file. */
-  viewers: Map<string, string[]>;
+  /** Other people viewing each file. */
+  viewers: Map<string, Participant[]>;
   /** Files that just changed on disk (highlighted briefly). */
   changed: ReadonlySet<string>;
   /** Ignored files to merge in (the owner's, when shown), else null. */
@@ -107,7 +108,7 @@ type ListProps = {
   selected: string | null;
   threads: Map<string, ThreadCounts>;
   dirsWithOpen: ReadonlySet<string>;
-  viewers: Map<string, string[]>;
+  viewers: Map<string, Participant[]>;
   changed: ReadonlySet<string>;
   /** A folded directory whose entries have not arrived yet. */
   isLoading: (dir: string) => boolean;
@@ -176,9 +177,13 @@ function TreeList(props: ListProps) {
             >
               <span className="tree-twisty" />
               {node.name}
-              {viewers.get(node.path)?.map((name) => (
-                <span key={name} className="avatar" title={name}>
-                  {initials(name)}
+              {viewers.get(node.path)?.map((viewer) => (
+                <span
+                  key={viewer.clientId}
+                  className="avatar"
+                  title={viewer.nickname}
+                >
+                  {initials(viewer.nickname)}
                 </span>
               ))}
               <ThreadMark counts={threads.get(node.path)} />

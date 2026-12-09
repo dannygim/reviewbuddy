@@ -10,6 +10,10 @@ const root = realpathSync(
   mkdtempSync(join(tmpdir(), "reviewbuddy-watch-e2e-")),
 );
 writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+writeFileSync(
+  join(root, "pic.svg"),
+  '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>',
+);
 let server: AppServer;
 
 beforeAll(async () => {
@@ -65,4 +69,22 @@ test("shows changed and added files without a reload", async () => {
   writeFileSync(join(root, "b.md"), "# B\n");
   await waitFor(view, `!!document.querySelector('[data-path="b.md"]')`);
   expect(await view.evaluate("window.notReloaded")).toBe(true);
+}, 30_000);
+
+test("reloads an open image when it changes on disk", async () => {
+  await using view = webView({ width: 1000, height: 700 });
+  await view.navigate(new URL("/#/doc/pic.svg", server.url).href);
+  await waitFor(
+    view,
+    `(() => { const img = document.querySelector(".viewer-image"); return Boolean(img && img.complete && img.naturalWidth === 10); })()`,
+  );
+
+  writeFileSync(
+    join(root, "pic.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"></svg>',
+  );
+  await waitFor(
+    view,
+    `(() => { const img = document.querySelector(".viewer-image"); return Boolean(img && img.getAttribute("src")?.includes("&v=") && img.complete && img.naturalWidth === 24); })()`,
+  );
 }, 30_000);

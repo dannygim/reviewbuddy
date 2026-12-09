@@ -7,7 +7,7 @@ import { CommentIcon } from "./icons";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { usePaneOpen } from "./panes";
 
-type State = { view: FileView } | { error: string } | null;
+type State = { view: FileView; version: number } | { error: string } | null;
 type Mode = "preview" | "source";
 
 export function Viewer({ path }: { path: string }) {
@@ -20,7 +20,7 @@ export function Viewer({ path }: { path: string }) {
   useEffect(() => {
     let cancelled = false;
     fetchFile(path).then(
-      (view) => cancelled || setState({ view }),
+      (view) => cancelled || setState({ view, version }),
       (error: Error) => cancelled || setState({ error: error.message }),
     );
     return () => {
@@ -88,7 +88,13 @@ function ViewerBody({ state, mode }: { state: State; mode: Mode }) {
   const { view } = state;
   switch (view.kind) {
     case "image":
-      return <img className="viewer-image" src={rawUrl(view.path)} alt="" />;
+      return (
+        <img
+          className="viewer-image"
+          src={rawUrl(view.path, state.version)}
+          alt=""
+        />
+      );
     case "binary":
       return <p className="viewer-note">Binary file not shown.</p>;
     case "too-large":
