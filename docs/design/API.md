@@ -64,7 +64,7 @@
 | `thread.created` / `thread.updated` / `thread.deleted` | スレッドの作成・コメントの追加 / 編集 / 削除・Resolve / Reopen・再アンカー・送信済みの記録・スレッドの削除 | スレッド (コメントを含む) か、その ID。コメントの変更もスレッド全体で送る (REST の応答と同じ形にして、クライアントの処理を 1 種類にするため) |
 | `file.changed` | 一覧に含まれるファイルの変更 (全員へ)、ignored ファイルのうち、スレッドがあるかブラウザで開いているものの変更 (Owner にだけ。`bun install` などで大量に変わっても配りすぎないため) | パス |
 | `tree.changed` | ファイルの追加・削除 | — (クライアントは `GET /api/tree` で取り直す) |
-| `changes.changed` | 監視でまとまった変更のたび (`.git/` の中の変化、つまりコミットや `git fetch` を含む) | — (クライアントは今の比較の基準の `GET /api/changes` と `GET /api/branches` で取り直す) |
+| `changes.changed` | 一覧に含まれるファイルの変更・ツリーの更新・`.git/` の中の変化 (コミットや `git fetch` を含む) のたび (`ignored` ファイルのみの変更では送らない) | — (クライアントは今の比較の基準の `GET /api/changes` と `GET /api/branches` で取り直す) |
 | `session.ended` | セッションの終了 | — (クライアントは read-only のバナーを出す) |
 
 ### 再接続

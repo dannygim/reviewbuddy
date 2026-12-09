@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openReviewDb } from "./db";
@@ -310,5 +310,45 @@ describe("reanchorFile", () => {
       outdated: false,
     });
     expect(store.reanchorFile("f.md", ["a", "new", "b"])).toEqual([]);
+  });
+});
+
+describe("openReviewDb(:memory:)", () => {
+  test("runs migrations and enforces foreign keys without creating a file", () => {
+    const literalPath = join(process.cwd(), ":memory:");
+    expect(existsSync(literalPath)).toBe(false);
+    const mem = openReviewDb(":memory:");
+    try {
+      expect(existsSync(literalPath)).toBe(false);
+      const fk = mem.query("PRAGMA foreign_keys").get() as {
+        foreign_keys: number;
+      };
+      expect(fk.foreign_keys).toBe(1);
+      const memStore = new ReviewStore(mem);
+      const created = memStore.createThread({
+        path: "doc/A.md",
+        startLine: 1,
+        endLine: 1,
+        anchorText: "# A",
+        fileSha: "abc",
+        originView: "source",
+        body: "in memory",
+        ...alice,
+      });
+      expect(memStore.listThreads("doc/A.md")).toHaveLength(1);
+      expect(memStore.getThread(created.id)?.comments[0]?.body).toBe(
+        "in memory",
+      );
+      expect(() =>
+        mem
+          .query(
+            `INSERT INTO comments (id, thread_id, author, client_id, body, created_at)
+             VALUES ('c1', 'missing-thread', 'Alice', 'c-alice', 'orphan', '2026-01-01T00:00:00Z')`,
+          )
+          .run(),
+      ).toThrow();
+    } finally {
+      mem.close();
+    }
   });
 });
