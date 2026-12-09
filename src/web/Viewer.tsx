@@ -29,8 +29,12 @@ export function Viewer({ path }: { path: string }) {
   }, [path, version]);
 
   const view = state && "view" in state ? state.view : null;
-  // Images and other binary files cannot be commented on.
-  const commentable = view && view.kind !== "image" && view.kind !== "binary";
+  // Images, binary, and oversized files cannot be commented on.
+  const commentable =
+    view &&
+    view.kind !== "image" &&
+    view.kind !== "binary" &&
+    view.kind !== "too-large";
   return (
     <section className="viewer">
       <header className="viewer-header">
@@ -87,6 +91,8 @@ function ViewerBody({ state, mode }: { state: State; mode: Mode }) {
       return <img className="viewer-image" src={rawUrl(view.path)} alt="" />;
     case "binary":
       return <p className="viewer-note">Binary file not shown.</p>;
+    case "too-large":
+      return <p className="viewer-note">This file is too large to display.</p>;
     case "markdown":
       return mode === "preview" ? (
         <MarkdownPreview path={view.path} html={view.previewHtml} />

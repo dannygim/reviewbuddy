@@ -1,4 +1,4 @@
-import { isImagePath } from "../render/file-view";
+import { isImagePath, MAX_FILE_BYTES } from "../render/file-view";
 import { highlightLines, splitLines } from "../render/highlight";
 import { detectLanguage } from "../render/language";
 import type { ChangedFile, DiffChange, FileDiff } from "../shared/api";
@@ -89,6 +89,9 @@ export async function renderDiff(
         ])) ?? new Uint8Array());
   newBytes ??= new Uint8Array();
   if (isBinary(oldBytes) || isBinary(newBytes)) return { kind: "binary", path };
+  if (oldBytes.length > MAX_FILE_BYTES || newBytes.length > MAX_FILE_BYTES) {
+    return { kind: "too-large", path };
+  }
 
   const oldText = new TextDecoder().decode(oldBytes);
   const newText = new TextDecoder().decode(newBytes);

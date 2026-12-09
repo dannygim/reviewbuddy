@@ -48,7 +48,7 @@ export type FileView =
       /** Rendered Markdown; block elements carry data-src-start / data-src-end. */
       previewHtml: string;
     } & TextFields)
-  | { kind: "image" | "binary"; path: string; mtime: number };
+  | { kind: "image" | "binary" | "too-large"; path: string; mtime: number };
 
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed";
 
@@ -94,6 +94,7 @@ export type DiffChange = {
 
 export type FileDiff =
   | { kind: "binary"; path: string }
+  | { kind: "too-large"; path: string }
   | {
       kind: "text";
       path: string;

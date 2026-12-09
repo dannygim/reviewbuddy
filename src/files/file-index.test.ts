@@ -119,8 +119,12 @@ describe("FileIndex", () => {
     expect(index.has("b.md")).toBe(false);
 
     expect(await index.refresh()).toBe(false);
+    expect(index.version).toBe(0);
     writeFileSync(join(root, "b.md"), "");
     expect(await index.refresh()).toBe(true);
+    expect(index.version).toBe(1);
+    expect(await index.refresh()).toBe(false);
+    expect(index.version).toBe(1);
     expect(index.has("b.md")).toBe(true);
   });
 });
@@ -308,5 +312,47 @@ describe("FileIndex.isIgnoredFile", () => {
   test("rejects viewer.exclude", async () => {
     const excluding = await FileIndex.create(root, { exclude: [".env"] });
     expect(excluding.isIgnoredFile(".env")).toBe(false);
+  });
+});
+
+describe("FIFO and special-file exclusion", () => {
+  test("omits FIFOs from Git and non-Git listings, isIgnoredFile, and listIgnoredDir", async () => {
+    const nonGit = realpathSync(
+      fixture({
+        ".gitignore": "ignored/\n",
+        "a.md": "ok\n",
+        "ignored/kept.txt": "x\n",
+      }),
+    );
+    expect(Bun.spawnSync(["mkfifo", join(nonGit, "pipe")]).exitCode).toBe(0);
+    expect(
+      Bun.spawnSync(["mkfifo", join(nonGit, "ignored/pipe")]).exitCode,
+    ).toBe(0);
+    const nonGitIndex = await FileIndex.create(nonGit);
+    expect(nonGitIndex.paths()).toEqual([".gitignore", "a.md"]);
+    expect(nonGitIndex.isIgnoredFile("ignored/pipe")).toBe(false);
+    expect(nonGitIndex.isIgnoredFile("ignored/kept.txt")).toBe(true);
+    expect(nonGitIndex.listIgnoredDir("ignored/")).toEqual([
+      "ignored/kept.txt",
+    ]);
+
+    const gitDir = realpathSync(
+      fixture({
+        ".gitignore": "ignored/\n",
+        "a.md": "ok\n",
+        "ignored/kept.txt": "x\n",
+      }),
+    );
+    git(gitDir, "init", "-q");
+    git(gitDir, "add", ".gitignore", "a.md");
+    expect(Bun.spawnSync(["mkfifo", join(gitDir, "pipe")]).exitCode).toBe(0);
+    expect(
+      Bun.spawnSync(["mkfifo", join(gitDir, "ignored/pipe")]).exitCode,
+    ).toBe(0);
+    const gitIndex = await FileIndex.create(gitDir);
+    expect(gitIndex.paths()).toEqual([".gitignore", "a.md"]);
+    expect(gitIndex.isIgnoredFile("ignored/pipe")).toBe(false);
+    expect(gitIndex.isIgnoredFile("ignored/kept.txt")).toBe(true);
+    expect(gitIndex.listIgnoredDir("ignored/")).toEqual(["ignored/kept.txt"]);
   });
 });

@@ -1,8 +1,9 @@
+import { statSync } from "node:fs";
 import type { FileIndex } from "../files/file-index";
 import { resolveFile } from "../files/resolve";
 import { type Handler, param } from "../http";
 import { formatPrompt, type PromptOptions } from "../prompt/format";
-import { isImagePath } from "../render/file-view";
+import { isImagePath, MAX_FILE_BYTES } from "../render/file-view";
 import type { PromptResponse, Thread } from "../shared/api";
 import type { ServerEvent } from "../shared/events";
 import { anchorFor } from "./anchor";
@@ -71,20 +72,40 @@ export function reviewRoutes(deps: {
       }),
       POST: write(async (req, body) => {
         const path = text(body, "path", 4096);
+        const startLine = integer(body, "startLine");
+        const endLine = integer(body, "endLine");
+        const originView = oneOf(body, "originView", ORIGIN_VIEWS);
+        const input = comment(body);
         // For others an ignored file is unknown, as in GET /api/file.
         const abs = resolveFile(root, files, path, { ignored: isOwner(req) });
         if (!abs) throw new InputError(`Unknown file: ${path}`);
-        const bytes = await Bun.file(abs).bytes();
-        if (isImagePath(path) || bytes.subarray(0, 8192).includes(0)) {
+        if (isImagePath(path)) {
           throw new InputError(`Cannot comment on a binary file: ${path}`);
         }
-        const startLine = integer(body, "startLine");
-        const endLine = integer(body, "endLine");
-        const anchor = anchorFor(
-          new TextDecoder().decode(bytes),
-          startLine,
-          endLine,
-        );
+        let content: string;
+        try {
+          const stat = statSync(abs);
+          if (!stat.isFile()) {
+            throw new InputError(`Cannot comment on a binary file: ${path}`);
+          }
+          if (stat.size > MAX_FILE_BYTES) {
+            throw new InputError(`File is too large to comment on: ${path}`);
+          }
+          const file = Bun.file(abs);
+          if ((await file.slice(0, 8192).bytes()).includes(0)) {
+            throw new InputError(`Cannot comment on a binary file: ${path}`);
+          }
+          if (startLine < 1 || endLine < startLine) {
+            throw new InputError(
+              `Lines ${startLine}-${endLine} are out of range`,
+            );
+          }
+          content = await file.text();
+        } catch (error) {
+          if (error instanceof InputError) throw error;
+          throw new InputError(`Unknown file: ${path}`);
+        }
+        const anchor = anchorFor(content, startLine, endLine);
         if (!anchor) {
           throw new InputError(
             `Lines ${startLine}-${endLine} are out of range`,
@@ -96,9 +117,9 @@ export function reviewRoutes(deps: {
             startLine,
             endLine,
             ...anchor,
-            originView: oneOf(body, "originView", ORIGIN_VIEWS),
+            originView,
             ignored: !files.has(path),
-            ...comment(body),
+            ...input,
           }),
         );
         publish({ type: "thread.created", thread });
