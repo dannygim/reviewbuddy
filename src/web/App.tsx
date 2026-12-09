@@ -106,7 +106,7 @@ export function App() {
   const loadSeq = useRef(0);
 
   // The changes against the branch compared with now, and the branches.
-  const loadChanges = useCallback(async () => {
+  const fetchListing = useCallback(async () => {
     const seq = ++changesSeq.current;
     const base = baseRef.current;
     const [listed, branches] = await Promise.all([
@@ -122,10 +122,16 @@ export function App() {
       ),
       fetchBranches(),
     ]);
-    if (seq !== changesSeq.current || base !== baseRef.current) return;
-    setListing({ base, ...listed });
-    setBranches(branches);
+    return () => {
+      if (seq !== changesSeq.current || base !== baseRef.current) return;
+      setListing({ base, ...listed });
+      setBranches(branches);
+    };
   }, []);
+
+  const loadChanges = useCallback(async () => {
+    (await fetchListing())();
+  }, [fetchListing]);
 
   const loadTree = useCallback(async () => {
     const seq = ++treeSeq.current;
@@ -135,15 +141,29 @@ export function App() {
     setTreeVersion((v) => v + 1);
   }, []);
 
-  const refetch = useCallback(async () => {
-    const seq = ++threadsSeq.current;
-    const [, threads] = await Promise.all([
-      loadTree(),
+  const fetchAll = useCallback(async () => {
+    const treeSeqAtStart = ++treeSeq.current;
+    const threadsSeqAtStart = ++threadsSeq.current;
+    const [tree, threads, applyChanges] = await Promise.all([
+      fetchTree(),
       fetchThreads(),
-      loadChanges(),
+      fetchListing(),
     ]);
-    if (seq === threadsSeq.current) threadStore.replaceAll(threads);
-  }, [loadTree, loadChanges]);
+    return () => {
+      if (treeSeqAtStart === treeSeq.current) {
+        setFiles(tree.files);
+        setTreeVersion((v) => v + 1);
+      }
+      if (threadsSeqAtStart === threadsSeq.current) {
+        threadStore.replaceAll(threads);
+      }
+      applyChanges();
+    };
+  }, [fetchListing]);
+
+  const refetch = useCallback(async () => {
+    (await fetchAll())();
+  }, [fetchAll]);
 
   // A 401 asks for the PIN; dropping the session also stops the WebSocket.
   const lock = useCallback(() => {
@@ -162,8 +182,9 @@ export function App() {
     const seq = ++loadSeq.current;
     try {
       const session = await fetchSession();
-      await refetch();
+      const applyAll = await fetchAll();
       if (seq !== loadSeq.current) return;
+      applyAll();
       setError(false);
       setLocked(false);
       setSession(session);
@@ -172,7 +193,7 @@ export function App() {
       if (needsPin(error)) lock();
       else setError(true);
     }
-  }, [refetch, lock]);
+  }, [fetchAll, lock]);
 
   useEffect(() => {
     void load();
