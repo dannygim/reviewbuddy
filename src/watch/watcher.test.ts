@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Change, watchRoot } from "./watcher";
+import { type Change, watchGitDirs, watchRoot } from "./watcher";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "reviewbuddy-watch-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -69,4 +69,16 @@ test("reports a deleted listed file", async () => {
   const { root, next } = await setup(["a.md"]);
   rmSync(join(root, "a.md"));
   expect((await next()).files).toEqual(["a.md"]);
+});
+
+test("watchGitDirs reports missing directories via onError without throwing", () => {
+  const errors: Error[] = [];
+  const stopGit = watchGitDirs(
+    [join(base, "does-not-exist")],
+    () => {},
+    50,
+    (error) => errors.push(error),
+  );
+  stopGit();
+  expect(errors).toHaveLength(1);
 });

@@ -196,10 +196,14 @@ function listen(options: ServerOptions, port: number): AppServer {
   // Keep threads on their lines when files change (docs/design/データモデル.md).
   // Ignored files are read too, or their threads would look deleted.
   const reanchorPath = (path: string) => {
+    if (!session.store.hasThreads(path)) return;
     const abs = resolveFile(root, files, path, { ignored: true });
     let lines: string[] | null = null;
     try {
-      if (abs) lines = splitLines(readFileSync(abs, "utf8"));
+      if (abs) {
+        if (statSync(abs).size > MAX_FILE_BYTES) return;
+        lines = splitLines(readFileSync(abs, "utf8"));
+      }
     } catch {
       // deleted between the event and now: the threads become outdated
     }
@@ -251,13 +255,45 @@ function listen(options: ServerOptions, port: number): AppServer {
       }
     };
 
-  const onChange = async (change: Change) => {
+  let stopped = false;
+  type InternalChange = Change & { git?: boolean };
+  type QueuedChange = {
+    files: Set<string>;
+    others: Set<string>;
+    tree: boolean;
+    git: boolean;
+  };
+  let processing = false;
+  let queued: QueuedChange | null = null;
+
+  const isDotGitPath = (path: string) =>
+    path === ".git" || path.startsWith(".git/");
+
+  const processChange = async (change: InternalChange) => {
+    const gitChanged =
+      Boolean(change.git) ||
+      change.others.some(isDotGitPath) ||
+      (change.tree && change.others.length === 0);
+    const gitignoreChanged = change.files.some(
+      (p) => p === ".gitignore" || p.endsWith("/.gitignore"),
+    );
+    const allOthersExcluded =
+      change.others.length > 0 &&
+      change.others.every((p) => !isDotGitPath(p) && files.excludes(p));
     const gone = change.files.some((path) => !existsSync(join(root, path)));
-    if ((change.tree || gone) && (await files.refresh())) {
+    const shouldRefresh =
+      gone ||
+      gitignoreChanged ||
+      gitChanged ||
+      (change.tree && !allOthersExcluded);
+    const treeChanged = shouldRefresh && (await files.refresh());
+    if (treeChanged) {
       hub.publish({ type: "tree.changed" });
     }
-    changes.clear();
-    hub.publish({ type: "changes.changed" });
+    if (change.files.length > 0 || treeChanged || gitChanged) {
+      changes.clear();
+      hub.publish({ type: "changes.changed" });
+    }
     for (const path of change.files) {
       hub.publish({ type: "file.changed", path });
       if (!session.readOnly) reanchorPath(path);
@@ -275,6 +311,36 @@ function listen(options: ServerOptions, port: number): AppServer {
         hub.publishToOwner({ type: "file.changed", path });
       }
       if (!session.readOnly && threaded.has(path)) reanchorPath(path);
+    }
+  };
+
+  const onChange = async (change: InternalChange) => {
+    if (stopped) return;
+    queued ??= {
+      files: new Set(),
+      others: new Set(),
+      tree: false,
+      git: false,
+    };
+    for (const f of change.files) queued.files.add(f);
+    for (const o of change.others) queued.others.add(o);
+    if (change.tree) queued.tree = true;
+    if (change.git) queued.git = true;
+    if (processing) return;
+    processing = true;
+    try {
+      while (queued && !stopped) {
+        const batch = queued;
+        queued = null;
+        await processChange({
+          files: [...batch.files],
+          others: [...batch.others],
+          tree: batch.tree,
+          git: batch.git,
+        });
+      }
+    } finally {
+      processing = false;
     }
   };
 
@@ -451,6 +517,8 @@ function listen(options: ServerOptions, port: number): AppServer {
   });
   hub.attach(server);
 
+  const cleanups: (() => void)[] = [];
+
   // Started only once listening succeeded (listen may be retried on another port).
   // `reviewbuddy session end` only edits session.json; notice it within seconds.
   const poll = setInterval(() => {
@@ -462,6 +530,7 @@ function listen(options: ServerOptions, port: number): AppServer {
     }
   }, options.sessionPollMs ?? 5000);
   poll.unref();
+  cleanups.push(() => clearInterval(poll));
 
   if (!session.readOnly) {
     for (const path of new Set(
@@ -472,21 +541,36 @@ function listen(options: ServerOptions, port: number): AppServer {
   }
 
   if (options.watch) {
-    const report = (change: Change) =>
+    const report = (change: InternalChange) =>
       onChange(change).catch((error) => {
         // A failed refresh must not take the server down; the next change retries.
         console.error("reviewbuddy: watching failed:", error);
       });
-    watchRoot(root, (path) => files.has(path), report);
+    cleanups.push(watchRoot(root, (path) => files.has(path), report));
     // A commit in a linked worktree or below the repository's root changes
     // only Git's directories outside the root.
     gitDirsOutside(root)
-      .then((dirs) =>
-        watchGitDirs(dirs, () => report({ files: [], tree: true, others: [] })),
-      )
+      .then((dirs) => {
+        if (stopped) return;
+        cleanups.push(
+          watchGitDirs(dirs, () =>
+            report({ files: [], tree: true, others: [], git: true }),
+          ),
+        );
+      })
       .catch((error) => {
         console.error("reviewbuddy: watching Git failed:", error);
       });
   }
+
+  const rawStop = server.stop.bind(server);
+  server.stop = (closeActiveConnections?: boolean) => {
+    if (!stopped) {
+      stopped = true;
+      queued = null;
+      for (const fn of cleanups.splice(0)) fn();
+    }
+    return rawStop(closeActiveConnections);
+  };
   return server;
 }

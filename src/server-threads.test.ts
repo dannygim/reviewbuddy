@@ -325,4 +325,17 @@ describe("prompt API", () => {
       ).status,
     ).toBe(400);
   });
+
+  test("deduplicates repeated threadIds", async () => {
+    const thread = await createThread([1, 1]);
+    const res = await send("POST", "/api/prompt", {
+      threadIds: [thread.id, thread.id],
+      resolve: false,
+      author: "Bob",
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { text: string; threads: Thread[] };
+    expect(body.text).toBe("1. a.md:1\n  # A\n\n  Please fix by Alice\n");
+    expect(body.threads).toHaveLength(1);
+  });
 });
