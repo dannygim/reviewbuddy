@@ -88,8 +88,11 @@ function atMostOneDir(positionals: string[]): void {
 }
 
 function parsePort(value: string): number {
+  if (!/^\d+$/.test(value)) {
+    throw new UsageError(`Invalid port: ${value}`);
+  }
   const port = Number(value);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  if (port < 0 || port > 65535) {
     throw new UsageError(`Invalid port: ${value}`);
   }
   return port;

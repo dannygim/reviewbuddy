@@ -131,9 +131,14 @@ ended_days = 3
   });
 
   test("rejects invalid environment values", () => {
-    expect(() => loadConfig(home(), { REVIEWBUDDY_PORT: "abc" })).toThrow(
-      "REVIEWBUDDY_PORT must be an integer from 0 to 65535",
-    );
+    for (const value of ["abc", "   ", "1.5"]) {
+      expect(() => loadConfig(home(), { REVIEWBUDDY_PORT: value })).toThrow(
+        ConfigError,
+      );
+      expect(() => loadConfig(home(), { REVIEWBUDDY_PORT: value })).toThrow(
+        "REVIEWBUDDY_PORT must be an integer from 0 to 65535",
+      );
+    }
   });
 });
 

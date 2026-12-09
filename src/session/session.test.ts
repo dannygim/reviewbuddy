@@ -108,3 +108,37 @@ describe("touchSession", () => {
     expect(readSession(home, meta.id)?.lastActiveAt).toBe(later.lastActiveAt);
   });
 });
+
+describe("session id validation", () => {
+  test.each([[""], ["."], [".."], ["../escape"], ["a/b"], ["a\\b"], ["a\0b"]])(
+    "sessionDir rejects %p",
+    (id) => {
+      const home = freshHome();
+      expect(() => sessionDir(home, id)).toThrow(SessionError);
+    },
+  );
+
+  test("readSession returns null for traversal ids even if a matching file exists", () => {
+    const home = freshHome();
+    openSession(home, "/w/p");
+    const escapedDir = join(home, "escape");
+    mkdirSync(escapedDir, { recursive: true });
+    writeFileSync(
+      join(escapedDir, "session.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: "../escape",
+        root: "/w/p",
+        status: "active",
+        createdAt: "2026-10-23T06:00:00Z",
+        lastActiveAt: "2026-10-23T06:00:00Z",
+        endedAt: null,
+        appVersion: "0.0.0",
+      }),
+    );
+    expect(readSession(home, "../escape")).toBeNull();
+    expect(readSession(home, ".")).toBeNull();
+    expect(readSession(home, "..")).toBeNull();
+    expect(readSession(home, "a/b")).toBeNull();
+  });
+});

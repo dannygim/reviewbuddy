@@ -98,12 +98,16 @@ const isText = (value: unknown, max = MAX_FIELD): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= max;
 
 function parse(raw: string): ClientMessage | null {
-  let message: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    message = JSON.parse(raw) as Record<string, unknown>;
+    parsed = JSON.parse(raw);
   } catch {
     return null;
   }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const message = parsed as Record<string, unknown>;
   if (
     message.type === "hello" &&
     isText(message.nickname, 50) &&

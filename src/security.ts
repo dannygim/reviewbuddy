@@ -1,4 +1,4 @@
-const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+import { isIPv4, isIPv6 } from "node:net";
 
 /**
  * Host header allowlist against DNS rebinding: IP literals, localhost,
@@ -9,12 +9,15 @@ export function isAllowedHost(
   allowedHosts: string[],
 ): boolean {
   if (!host) return false;
-  if (host.startsWith("[")) return true; // IPv6 literal
+  if (host.startsWith("[")) {
+    const match = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
+    return match !== null && isIPv6(match[1]!);
+  }
   const name = host.replace(/:\d+$/, "").toLowerCase();
   return (
-    IPV4.test(name) ||
+    isIPv4(name) ||
     name === "localhost" ||
-    name.endsWith(".ts.net") ||
+    (name.endsWith(".ts.net") && name.length > ".ts.net".length) ||
     allowedHosts.some((allowed) => allowed.toLowerCase() === name)
   );
 }
@@ -55,17 +58,27 @@ export function isOwnerRequest(
 
 /**
  * Origin check for WebSocket upgrades (against cross-site WebSocket
- * hijacking): same host as the request, or a Tailscale (*.ts.net) name.
- * Non-browser clients send no Origin; the session token still applies.
+ * hijacking): same host as the request (case-insensitive, default port
+ * normalized). Non-browser clients send no Origin; the session token still applies.
  */
 export function isAllowedOrigin(
   origin: string | null,
   host: string | null,
 ): boolean {
   if (!origin) return true;
+  if (!host) return false;
   try {
     const url = new URL(origin);
-    return url.host === host || url.hostname.endsWith(".ts.net");
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    const expected = new URL(`${url.protocol}//${host}`);
+    return (
+      expected.pathname === "/" &&
+      expected.search === "" &&
+      expected.hash === "" &&
+      expected.username === "" &&
+      expected.password === "" &&
+      url.host === expected.host
+    );
   } catch {
     return false;
   }
