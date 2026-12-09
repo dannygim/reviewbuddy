@@ -331,7 +331,7 @@ export function App() {
               Review ({threads.filter((t) => t.status === "open").length})
             </button>
           )}
-          {session && !session.readOnly && (
+          {session && !session.readOnly && owner && (
             <button
               className="app-review"
               data-action="end-session"

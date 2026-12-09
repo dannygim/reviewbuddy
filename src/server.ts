@@ -98,7 +98,7 @@ export function startServer(options: ServerOptions): AppServer {
 
 function listen(options: ServerOptions, port: number): AppServer {
   const { root, index: files, session, access } = options;
-  const hub = new Hub((path) => files.isIgnoredFile(path));
+  const hub = new Hub((path) => !files.has(path));
   // Open without the PIN (to find a running server), so no root path.
   const health: Health = {
     name: "reviewbuddy",
@@ -304,6 +304,9 @@ function listen(options: ServerOptions, port: number): AppServer {
       "/api/session": guard((req) => Response.json(sessionInfo(req))),
       "/api/session/end": {
         POST: write((req) => {
+          if (!isOwner(req)) {
+            throw new ReviewError(403, "Only the owner can end the session.");
+          }
           session.end();
           markEnded();
           return Response.json(sessionInfo(req));

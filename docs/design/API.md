@@ -15,7 +15,7 @@
 | `GET /api/health` | 生存確認。アプリ名・バージョン・セッション ID を返す。多重起動の判定に使う。Cookie は要らない (そのため、ルートのパスは返さない) | — | — | M0 (セッション ID は M3、ルートを外したのは v0.2) |
 | `POST /api/login` | `{ "pin" }` を確かめ、正しければ Cookie を付けて `204` を返す。間違いは `401`、形式違いは `400`、回数の上限で `429` / `403` | — | — | v0.2 |
 | `GET /api/session` | セッションの情報 (ID、ルート、状態)、トークン、このリクエストが Owner か (`owner`) | — | — | M3 (`owner` は v0.8) |
-| `POST /api/session/end` | セッションを終了する (以後 read-only) | ○ | — | M6 |
+| `POST /api/session/end` | セッションを終了する (以後 read-only) | ○ | ○ (`403`) | M6 |
 | `GET /api/tree` | ツリー順に並べたファイルのパスの配列 | — | — | M1 |
 | `GET /api/tree/ignored` | ignored ファイルと畳んだディレクトリ (末尾が `/`) の配列。`?dir=<ディレクトリ>/` でその直下 ([ファイル一覧と表示.md](./ファイル一覧と表示.md#ignored-ファイル-owner-のみ)) | — | ○ (`403`) | v0.8 |
 | `GET /api/file?path=` | ファイルの種類・行の配列・表示用の HTML・mtime | — | ignored ファイルのみ (`404`) | M1 (ignored は v0.8) |
@@ -37,8 +37,8 @@
 - 自分のもの以外のコメントの編集・削除は `403` を返す (`client_id` で判定する信頼ベースの簡易な制御)
 - エラーの応答は `{ "error": "<人が読める英語のメッセージ>" }`
 - Cookie が無いときの `401` は `{ "error": "Enter the PIN shown where reviewbuddy was started." }`
-- Owner に限る API への参加者のリクエストは、`GET /api/tree/ignored` が `403` (`Only the owner can see ignored files.`)、スレッドへの書き込みが `403` (`Only the owner can change threads on ignored files.`)、`POST /api/prompt` が `403` (`Only the owner can copy prompts.`)。ignored ファイルの `GET /api/file` / `GET /api/raw` は一覧に無いファイルと同じ `404`、ignored ファイルへの `POST /api/threads` は一覧に無いファイルと同じ `400` (`Unknown file: <path>`) を返す (ignored ファイルがあるかを参加者に探らせないため)
-- スレッド (`GET /api/threads` の要素と `thread.*` のイベント) には、ignored ファイルのスレッドかを示す `ignored` を付ける。DB には保存せず、送るたびに判定する。画面は参加者に返信などのボタンを出さないためにだけ使い、権限はサーバーで確かめる
+- Owner に限る API への参加者のリクエストは、`GET /api/tree/ignored` が `403` (`Only the owner can see ignored files.`)、スレッドへの書き込みが `403` (`Only the owner can change threads on ignored files.`)、`POST /api/prompt` が `403` (`Only the owner can copy prompts.`)、`POST /api/session/end` が `403` (`Only the owner can end the session.`)。ignored ファイルの `GET /api/file` / `GET /api/raw` は一覧に無いファイルと同じ `404`、ignored ファイルへの `POST /api/threads` は一覧に無いファイルと同じ `400` (`Unknown file: <path>`) を返す (ignored ファイルがあるかを参加者に探らせないため)
+- スレッド (`GET /api/threads` の要素と `thread.*` のイベント) には、ignored ファイルのスレッドかを示す `ignored` を付ける。作成時に DB へ保存し、送るたびに現在の FileIndex と合わせて判定する (ignored ファイルが削除されても保護を保つため)。画面は参加者に返信などのボタンを出さないためにだけ使い、権限はサーバーで確かめる
 
 ***
 

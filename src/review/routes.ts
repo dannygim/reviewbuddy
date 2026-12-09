@@ -22,10 +22,15 @@ const comment = (body: Body) => ({
   body: text(body, "body", MAX_BODY),
 });
 
+/** Whether a thread belongs to an ignored file (stays true even after deletion). */
+export const isIgnoredThread = (files: FileIndex, thread: Thread): boolean =>
+  !files.has(thread.path) &&
+  (Boolean(thread.ignored) || files.isIgnoredFile(thread.path));
+
 /** A thread as sent to browsers: marked when it is on an ignored file. */
 export const withIgnored = (files: FileIndex, thread: Thread): Thread => ({
   ...thread,
-  ignored: files.isIgnoredFile(thread.path),
+  ignored: isIgnoredThread(files, thread),
 });
 
 /** REST routes for threads and comments (see docs/design/API.md). */
@@ -50,7 +55,7 @@ export function reviewRoutes(deps: {
   };
   // Threads on ignored files are the owner's to change; others only read them.
   const changeable = (req: Request, thread: Thread) => {
-    if (!isOwner(req) && files.isIgnoredFile(thread.path)) {
+    if (!isOwner(req) && isIgnoredThread(files, thread)) {
       throw new ReviewError(
         403,
         "Only the owner can change threads on ignored files.",
@@ -92,6 +97,7 @@ export function reviewRoutes(deps: {
             endLine,
             ...anchor,
             originView: oneOf(body, "originView", ORIGIN_VIEWS),
+            ignored: !files.has(path),
             ...comment(body),
           }),
         );

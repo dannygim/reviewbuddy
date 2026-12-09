@@ -142,8 +142,8 @@ export type Thread = {
   /** The first comment starts the thread; the rest are replies. */
   comments: Comment[];
   /**
-   * On an ignored file, so only the owner can change it. Set by the server
-   * on every thread it sends; not stored.
+   * On an ignored file, so only the owner can change it. Stored on creation
+   * and evaluated together with the current FileIndex when sent.
    */
   ignored?: boolean;
 };

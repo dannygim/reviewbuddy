@@ -306,6 +306,87 @@ describe("threads on ignored files", () => {
       expect.objectContaining({ startLine: 3, outdated: false, ignored: true }),
     ]);
   });
+
+  test("stay protected even after the ignored file is deleted", async () => {
+    writeFiles(root, { "notes/temp.md": "secret\n" });
+    const server = start();
+    const thread = await createThread(server, "notes/temp.md");
+    const first = thread.comments[0]!.id;
+    rmSync(join(root, "notes/temp.md"));
+
+    const threads = (await (
+      await get(server, "/api/threads", PROXIED)
+    ).json()) as Thread[];
+    const found = threads.find((t) => t.id === thread.id);
+    expect(found).toMatchObject({ id: thread.id, ignored: true });
+
+    const writes: [string, string, unknown][] = [
+      [
+        "POST",
+        `/api/threads/${thread.id}/comments`,
+        { author: "Bob", clientId: "c-bob", body: "hi" },
+      ],
+      ["PATCH", `/api/comments/${first}`, { clientId: "c-alice", body: "y" }],
+      ["DELETE", `/api/comments/${first}`, { clientId: "c-alice" }],
+      ["POST", `/api/threads/${thread.id}/resolve`, { author: "Bob" }],
+      ["POST", `/api/threads/${thread.id}/reopen`, {}],
+    ];
+    for (const [method, path, body] of writes) {
+      const res = await send(server, method, path, body, PROXIED);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        error: "Only the owner can change threads on ignored files.",
+      });
+    }
+
+    const reply = await send(
+      server,
+      "POST",
+      `/api/threads/${thread.id}/comments`,
+      { author: "Alice", clientId: "c-alice", body: "still owner-only" },
+    );
+    expect(reply.status).toBe(201);
+    const resolved = await send(
+      server,
+      "POST",
+      `/api/threads/${thread.id}/resolve`,
+      { author: "Alice" },
+    );
+    expect(resolved.status).toBe(200);
+  });
+});
+
+describe("POST /api/session/end", () => {
+  test("only the owner can end the session", async () => {
+    for (const [server, headers] of [
+      [start(), PROXIED],
+      [start({ isOwner: () => false }), {}],
+    ] as const) {
+      const denied = await send(
+        server,
+        "POST",
+        "/api/session/end",
+        {},
+        headers,
+      );
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toEqual({
+        error: "Only the owner can end the session.",
+      });
+      expect(await session(server)).toMatchObject({
+        status: "active",
+        readOnly: false,
+      });
+    }
+
+    const server = start();
+    const res = await send(server, "POST", "/api/session/end", {});
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      status: "ended",
+      readOnly: true,
+    });
+  });
 });
 
 describe("POST /api/prompt", () => {
@@ -421,6 +502,39 @@ describe("watching ignored files", () => {
       });
     } finally {
       rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("hides unlisted and deleted paths in presence", async () => {
+    const server = start();
+    const owner = await connect(server);
+    const participant = await connect(server, PROXIED);
+    try {
+      owner.send({ type: "hello", nickname: "Alice", clientId: "c-alice" });
+      owner.send({ type: "view", path: "a.md" });
+      await until(() =>
+        participant.events.some(
+          (e) =>
+            e.type === "presence.changed" &&
+            e.participants.some((p) => p.path === "a.md"),
+        ),
+      );
+
+      const before = participant.events.length;
+      owner.send({ type: "view", path: "notes/deleted.md" });
+      await until(() =>
+        participant.events
+          .slice(before)
+          .some((e) => e.type === "presence.changed"),
+      );
+      expect(
+        participant.events.findLast((e) => e.type === "presence.changed"),
+      ).toMatchObject({
+        participants: [{ nickname: "Alice", path: null }],
+      });
+    } finally {
+      owner.close();
+      participant.close();
     }
   });
 });
