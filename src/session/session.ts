@@ -19,7 +19,21 @@ export class SessionError extends Error {}
 
 const TOUCH_INTERVAL_MS = 60_000;
 
+export function isValidSessionId(id: string): boolean {
+  return (
+    id.length > 0 &&
+    id !== "." &&
+    id !== ".." &&
+    !id.includes("/") &&
+    !id.includes("\\") &&
+    !id.includes("\0")
+  );
+}
+
 export function sessionDir(home: string, id: string): string {
+  if (!isValidSessionId(id)) {
+    throw new SessionError(`Invalid session id: ${id}`);
+  }
   return join(home, "sessions", id);
 }
 
@@ -58,11 +72,17 @@ export function newSessionId(
 }
 
 export function readSession(home: string, id: string): SessionMeta | null {
+  if (!isValidSessionId(id)) return null;
   try {
     const meta = JSON.parse(
       readFileSync(join(sessionDir(home, id), "session.json"), "utf8"),
-    ) as SessionMeta;
-    return meta.schemaVersion === 1 && meta.id === id ? meta : null;
+    ) as unknown;
+    return typeof meta === "object" &&
+      meta !== null &&
+      (meta as SessionMeta).schemaVersion === 1 &&
+      (meta as SessionMeta).id === id
+      ? (meta as SessionMeta)
+      : null;
   } catch {
     return null;
   }

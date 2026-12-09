@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isAllowedHost, isOwnerRequest } from "./security";
+import { isAllowedHost, isAllowedOrigin, isOwnerRequest } from "./security";
 
 describe("isAllowedHost", () => {
   test.each([
@@ -8,6 +8,8 @@ describe("isAllowedHost", () => {
     ["localhost:4400"],
     ["LOCALHOST"],
     ["[::1]:4400"],
+    ["[::1]"],
+    ["[::ffff:127.0.0.1]:4400"],
     ["100.64.0.1:4400"],
     ["mac.tail1234.ts.net"],
     ["mac.tail1234.ts.net:443"],
@@ -20,6 +22,11 @@ describe("isAllowedHost", () => {
     ["evil.example:4400"],
     ["localhost.evil.example"],
     ["ts.net.evil.example"],
+    ["[evil.example]"],
+    ["[::1]evil"],
+    ["[::1]:abc"],
+    ["999.999.999.999"],
+    [".ts.net"],
     [""],
     [null],
   ])("rejects %p", (host) => {
@@ -85,5 +92,32 @@ describe("isOwnerRequest", () => {
     expect(
       isOwnerRequest("127.0.0.1", headers("127.0.0.1:4400", { [name]: value })),
     ).toBe(false);
+  });
+});
+
+describe("isAllowedOrigin", () => {
+  test.each([
+    [null, "127.0.0.1:4400"],
+    ["http://127.0.0.1:4400", "127.0.0.1:4400"],
+    ["http://localhost:4400", "LOCALHOST:4400"],
+    ["https://mac.tail1.ts.net", "mac.tail1.ts.net"],
+    ["https://mac.tail1.ts.net", "mac.tail1.ts.net:443"],
+    ["https://mac.tail1.ts.net:8443", "mac.tail1.ts.net:8443"],
+    ["http://[::1]:4400", "[::1]:4400"],
+  ])("allows origin %p for host %p", (origin, host) => {
+    expect(isAllowedOrigin(origin, host)).toBe(true);
+  });
+
+  test.each([
+    ["http://evil.example", "127.0.0.1:4400"],
+    ["https://evil.tail9.ts.net", "127.0.0.1:4400"],
+    ["https://evil.tail9.ts.net", "mac.tail1.ts.net"],
+    ["http://127.0.0.1:4400", "127.0.0.1:4401"],
+    ["null", "127.0.0.1:4400"],
+    ["file:///a", "127.0.0.1:4400"],
+    ["http://127.0.0.1:4400", null],
+    ["http://127.0.0.1:4400", "user@127.0.0.1:4400"],
+  ])("rejects origin %p for host %p", (origin, host) => {
+    expect(isAllowedOrigin(origin, host)).toBe(false);
   });
 });

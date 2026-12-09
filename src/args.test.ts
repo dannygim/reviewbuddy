@@ -55,6 +55,9 @@ describe("parseCliArgs serve", () => {
 
   test.each([
     [["--port", "abc"], "Invalid port: abc"],
+    [["--port", ""], "Invalid port: "],
+    [["--port", "   "], "Invalid port:    "],
+    [["--port=-1"], "Invalid port: -1"],
     [["--port", "70000"], "Invalid port: 70000"],
     [["--nope"], "Unknown option"],
     [["a", "b"], "Expected at most one directory"],

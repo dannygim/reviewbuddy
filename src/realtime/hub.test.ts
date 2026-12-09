@@ -139,6 +139,24 @@ describe("WebSocket hub", () => {
     for (const c of clients) c.ws.close();
   });
 
+  test("ignores malformed or non-object messages without breaking the socket", async () => {
+    const client = await connect();
+    client.ws.send("null");
+    client.ws.send("123");
+    client.ws.send("[]");
+    client.ws.send("{invalid");
+    client.send({ type: "hello", nickname: "Alice", clientId: "c-malformed" });
+    const event = await client.waitFor((e) =>
+      participants(e).some((p) => p.clientId === "c-malformed"),
+    );
+    expect(participants(event)).toContainEqual({
+      clientId: "c-malformed",
+      nickname: "Alice",
+      path: null,
+    });
+    client.ws.close();
+  });
+
   test("rejects a missing or wrong token", async () => {
     expect(await attempt(wsUrl(""))).toBe("rejected");
     expect(await attempt(wsUrl("nope"))).toBe("rejected");
@@ -154,8 +172,14 @@ describe("WebSocket hub", () => {
       await attempt(wsUrl(), { Origin: `http://127.0.0.1:${server.port}` }),
     ).toBe("opened");
     expect(await attempt(wsUrl(), { Origin: "https://mac.tail1.ts.net" })).toBe(
-      "opened",
+      "rejected",
     );
+    expect(
+      await attempt(wsUrl(), {
+        Host: "mac.tail1.ts.net",
+        Origin: "https://mac.tail1.ts.net",
+      }),
+    ).toBe("opened");
   });
 });
 

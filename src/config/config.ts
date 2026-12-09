@@ -132,7 +132,9 @@ export function loadConfig(
 
   if (env.REVIEWBUDDY_HOST) config.server.host = env.REVIEWBUDDY_HOST;
   if (env.REVIEWBUDDY_PORT) {
-    const port = Number(env.REVIEWBUDDY_PORT);
+    const port = /^\d+$/.test(env.REVIEWBUDDY_PORT)
+      ? Number(env.REVIEWBUDDY_PORT)
+      : NaN;
     if (!PORT.check(port)) {
       throw new ConfigError(`REVIEWBUDDY_PORT must be ${PORT.describe}`);
     }
