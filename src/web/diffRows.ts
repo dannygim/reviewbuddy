@@ -80,19 +80,24 @@ function withHeaders(rows: DiffRow[]): DiffRow[] {
       if (row.type !== "delete") lastNew = row.new;
       return row;
     }
-    let end = rows.findIndex((r, j) => j > i && r.type === "hunk");
-    if (end < 0) end = rows.length;
-    const hunk = rows.slice(i + 1, end);
-    if (hunk.length === 0) return row; // after the last change
-    const olds = hunk.flatMap((r) =>
-      r.type === "insert" || r.type === "hunk" ? [] : [r.old],
-    );
-    const news = hunk.flatMap((r) =>
-      r.type === "delete" || r.type === "hunk" ? [] : [r.new],
-    );
-    const range = (lines: number[], before: number) =>
-      `${lines[0] ?? before},${lines.length}`;
-    const at = `@@ -${range(olds, lastOld)} +${range(news, lastNew)} @@`;
+    let firstOld: number | undefined;
+    let oldCount = 0;
+    let firstNew: number | undefined;
+    let newCount = 0;
+    for (let j = i + 1; j < rows.length; j++) {
+      const r = rows[j]!;
+      if (r.type === "hunk") break;
+      if (r.type !== "insert") {
+        firstOld ??= r.old;
+        oldCount++;
+      }
+      if (r.type !== "delete") {
+        firstNew ??= r.new;
+        newCount++;
+      }
+    }
+    if (oldCount === 0 && newCount === 0) return row; // after the last change
+    const at = `@@ -${firstOld ?? lastOld},${oldCount} +${firstNew ?? lastNew},${newCount} @@`;
     return { ...row, header: row.header ? `${at} ${row.header}` : at };
   });
 }

@@ -94,3 +94,17 @@ test("keeps the memory for the search within the cost limit", () => {
   expect(edits.map((e) => e.type)).toEqual(["delete", "insert"]);
   expect(grown).toBeLessThan(100 * 1024 * 1024);
 });
+
+test("handles large common prefixes and suffixes with a single middle edit", () => {
+  const n = 50_000;
+  const prefix = Array.from({ length: n }, (_, i) => `p${i}`);
+  const suffix = Array.from({ length: n }, (_, i) => `s${i}`);
+  const a = [...prefix, "old", ...suffix];
+  const b = [...prefix, "new", ...suffix];
+  expect(diffSequences(a, b)).toEqual([
+    { type: "equal", a: 0, b: 0, count: n },
+    { type: "delete", a: n, b: n, count: 1 },
+    { type: "insert", a: n + 1, b: n, count: 1 },
+    { type: "equal", a: n + 1, b: n + 1, count: n },
+  ]);
+});

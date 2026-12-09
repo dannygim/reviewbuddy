@@ -158,10 +158,14 @@ export type MarkdownBlock = { tokens: Token[]; source: string };
 export async function markdownBlocks(
   source: string,
   options: MarkdownOptions,
-): Promise<{ blocks: MarkdownBlock[]; render: (tokens: Token[]) => string }> {
+): Promise<{
+  blocks: MarkdownBlock[];
+  lines: string[];
+  render: (tokens: Token[]) => string;
+}> {
   const { tokens, render } = await parse(source, options);
-  const lines = source.split("\n");
-  return { blocks: splitBlocks(tokens, 0, lines), render };
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  return { blocks: splitBlocks(tokens, 0, lines), lines, render };
 }
 
 /**

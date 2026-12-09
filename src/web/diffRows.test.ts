@@ -93,3 +93,23 @@ test("reveals hidden lines from either side of a gap", () => {
 test("returns no rows without changes", () => {
   expect(diffRows([], 3, 3)).toEqual([]);
 });
+
+test("computes accurate header counts across multiple disjoint hunks", () => {
+  const rows = show(
+    diffRows(
+      [
+        change(2, 1, 2, 3, "first"),
+        change(20, 2, 22, 1, "second"),
+        change(40, 1, 41, 1, "third"),
+      ],
+      50,
+      51,
+    ),
+  );
+  expect(rows.filter((r) => r.startsWith("@"))).toEqual([
+    "@@@ -1,5 +1,7 @@ first|0",
+    "@@@ -17,8 +19,7 @@ second|11",
+    "@@@ -37,7 +38,7 @@ third|12",
+    "@|7",
+  ]);
+});

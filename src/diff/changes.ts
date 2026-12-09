@@ -10,6 +10,27 @@ import { BaseError, type Branch, baseCommit } from "./branches";
 import { lineChanges } from "./file-diff";
 import { gitOutput, gitText, isBinary, splitNul } from "./git";
 
+const MAX_DIFF_CONCURRENCY = 16;
+
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i]!);
+      }
+    }),
+  );
+  return results;
+}
+
 /** A change before its lines are counted (undefined) and its version is known. */
 type Entry = Omit<ChangedFile, "version" | "additions" | "deletions"> & {
   additions: number | null | undefined;
@@ -37,13 +58,12 @@ export async function listChanges(
       : withRemovedFromIndex(
           ...(await Promise.all([tracked(root, commit), untracked(root)])),
         );
+  const visible = entries.filter((e) =>
+    e.status === "deleted" ? !index.excludes(e.path) : index.has(e.path),
+  );
   const files = (
-    await Promise.all(
-      entries
-        .filter((e) =>
-          e.status === "deleted" ? !index.excludes(e.path) : index.has(e.path),
-        )
-        .map((e) => withVersion(root, index, e)),
+    await mapLimit(visible, MAX_DIFF_CONCURRENCY, (e) =>
+      withVersion(root, index, e),
     )
   ).filter((file) => file !== null);
   return {
@@ -257,6 +277,8 @@ function countLines(
     const text = new TextDecoder().decode(b);
     return text === "" ? [] : splitLines(text);
   };
+  if (old.length === 0) return [lines(bytes).length, 0];
+  if (bytes.length === 0) return [0, lines(old).length];
   const changes = lineChanges(lines(old), lines(bytes));
   return [
     changes.reduce((sum, c) => sum + c.newCount, 0),

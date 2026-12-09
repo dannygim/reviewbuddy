@@ -44,8 +44,8 @@ export async function renderMarkdownDiff(
     }
   }
   const sides = {
-    oldLines: oldSource.split("\n"),
-    newLines: newSource.split("\n"),
+    oldLines: before.lines,
+    newLines: after.lines,
     renderOld: before.render,
     renderNew: after.render,
   };
