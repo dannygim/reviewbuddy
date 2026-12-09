@@ -71,6 +71,14 @@ export class ReviewStore {
     return this.now().toISOString();
   }
 
+  hasThreads(path: string): boolean {
+    return (
+      this.db
+        .query("SELECT 1 FROM threads WHERE file_path = $path LIMIT 1")
+        .get({ path }) !== null
+    );
+  }
+
   listThreads(path?: string): Thread[] {
     const rows = (
       path === undefined
@@ -83,10 +91,21 @@ export class ReviewStore {
             )
             .all({ path })
     ) as ThreadRow[];
+    if (rows.length === 0) return [];
+    const commentRows = (
+      path === undefined
+        ? this.db.query("SELECT * FROM comments ORDER BY id").all()
+        : this.db
+            .query(
+              `SELECT c.* FROM comments c
+               JOIN threads t ON t.id = c.thread_id
+               WHERE t.file_path = $path
+               ORDER BY c.id`,
+            )
+            .all({ path })
+    ) as CommentRow[];
     const comments = new Map<string, Comment[]>();
-    for (const row of this.db
-      .query("SELECT * FROM comments ORDER BY id")
-      .all() as CommentRow[]) {
+    for (const row of commentRows) {
       const list = comments.get(row.thread_id) ?? [];
       list.push(toComment(row));
       comments.set(row.thread_id, list);
@@ -189,7 +208,13 @@ export class ReviewStore {
    * Returns the threads whose range or outdated flag changed.
    */
   reanchorFile(path: string, lines: string[] | null): Thread[] {
-    const changed: Thread[] = [];
+    const updates: {
+      id: string;
+      startLine: number;
+      endLine: number;
+      outdated: boolean;
+      thread: Thread;
+    }[] = [];
     for (const thread of this.listThreads(path)) {
       const next = reanchor(thread, lines);
       if (
@@ -198,33 +223,52 @@ export class ReviewStore {
         next.outdated === thread.outdated
       )
         continue;
-      this.db
-        .query(
-          "UPDATE threads SET start_line = $start, end_line = $end, outdated = $outdated WHERE id = $id",
-        )
-        .run({
-          id: thread.id,
-          start: next.startLine,
-          end: next.endLine,
-          outdated: next.outdated ? 1 : 0,
-        });
-      changed.push(this.getThread(thread.id));
+      updates.push({ id: thread.id, ...next, thread });
     }
-    return changed;
+    if (updates.length === 0) return [];
+    this.db.transaction(() => {
+      const stmt = this.db.query(
+        "UPDATE threads SET start_line = $start, end_line = $end, outdated = $outdated WHERE id = $id",
+      );
+      for (const u of updates) {
+        stmt.run({
+          id: u.id,
+          start: u.startLine,
+          end: u.endLine,
+          outdated: u.outdated ? 1 : 0,
+        });
+      }
+    })();
+    return updates.map((u) => ({
+      ...u.thread,
+      startLine: u.startLine,
+      endLine: u.endLine,
+      outdated: u.outdated,
+    }));
   }
 
   /** Records that the threads were copied as a prompt (the "Sent" badge). */
-  markExported(ids: string[]): Thread[] {
-    for (const id of ids) this.getThread(id);
+  markExported(ids: string[], options?: { resolveBy?: string }): Thread[] {
+    const unique = [...new Set(ids)];
     const now = this.timestamp();
     this.db.transaction(() => {
-      for (const id of ids) {
-        this.db
-          .query("UPDATE threads SET exported_at = $now WHERE id = $id")
-          .run({ id, now });
+      const mark = this.db.query(
+        "UPDATE threads SET exported_at = $now WHERE id = $id",
+      );
+      const resolve =
+        options?.resolveBy !== undefined
+          ? this.db.query(
+              "UPDATE threads SET status = 'resolved', resolved_by = $by, resolved_at = $now WHERE id = $id AND status = 'open'",
+            )
+          : null;
+      for (const id of unique) {
+        if (mark.run({ id, now }).changes === 0) {
+          throw new ReviewError(404, "Thread not found");
+        }
+        resolve?.run({ id, by: options!.resolveBy!, now });
       }
     })();
-    return ids.map((id) => this.getThread(id));
+    return unique.map((id) => this.getThread(id));
   }
 
   resolve(id: string, by: string): Thread {

@@ -187,18 +187,18 @@ export function reviewRoutes(deps: {
         ) {
           throw new InputError("threadIds must be a non-empty list of IDs");
         }
+        const uniqueIds = [...new Set(ids)];
         const author = text(body, "author", MAX_AUTHOR);
         const prompt = formatPrompt(
-          ids.map((id) => store.getThread(id)),
+          uniqueIds.map((id) => store.getThread(id)),
           deps.prompt,
         );
-        let threads = store.markExported(ids);
-        if (body.resolve === true) {
-          threads = threads.map((t) =>
-            t.status === "open" ? store.resolve(t.id, author) : t,
-          );
-        }
-        threads = threads.map(sent);
+        const threads = store
+          .markExported(
+            uniqueIds,
+            body.resolve === true ? { resolveBy: author } : undefined,
+          )
+          .map(sent);
         for (const thread of threads)
           publish({ type: "thread.updated", thread });
         return Response.json({

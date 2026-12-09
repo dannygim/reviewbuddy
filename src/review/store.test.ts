@@ -51,7 +51,7 @@ describe("openReviewDb", () => {
     const path = join(base, "fresh.db");
     const fresh = openReviewDb(path);
     expect(fresh.query("PRAGMA user_version").get()).toEqual({
-      user_version: 2,
+      user_version: 3,
     });
     expect(fresh.query("PRAGMA journal_mode").get()).toEqual({
       journal_mode: "wal",
@@ -101,7 +101,7 @@ describe("openReviewDb", () => {
 
     const migrated = openReviewDb(path);
     expect(migrated.query("PRAGMA user_version").get()).toEqual({
-      user_version: 2,
+      user_version: 3,
     });
     expect(new ReviewStore(migrated).getThread("t1")).toMatchObject({
       id: "t1",
@@ -157,11 +157,20 @@ describe("ReviewStore", () => {
   });
 
   test("lists threads by path and line, optionally for one file", () => {
+    expect(store.hasThreads("doc/A.md")).toBe(false);
+    expect(store.listThreads("doc/none.md")).toEqual([]);
     const b = newThread("doc/B.md", 1);
     const a2 = newThread("doc/A.md", 9);
     const a1 = newThread("doc/A.md", 2);
+    store.addComment(b.id, { ...bob, body: "On B" });
+    expect(store.hasThreads("doc/A.md")).toBe(true);
     expect(store.listThreads().map((t) => t.id)).toEqual([a1.id, a2.id, b.id]);
-    expect(store.listThreads("doc/B.md").map((t) => t.id)).toEqual([b.id]);
+    const onlyB = store.listThreads("doc/B.md");
+    expect(onlyB.map((t) => t.id)).toEqual([b.id]);
+    expect(onlyB[0]!.comments.map((c) => c.body)).toEqual([
+      "Please fix",
+      "On B",
+    ]);
   });
 
   test("adds replies in order", () => {
@@ -217,6 +226,39 @@ describe("ReviewStore", () => {
       resolvedAt: null,
     });
     expectError(() => store.resolve("missing", "Bob"), 404);
+  });
+
+  test("markExported deduplicates ids, preserves existing resolvers, and rolls back atomically on missing id", () => {
+    const open = newThread("doc/A.md", 1, "first");
+    const already = store.resolve(newThread("doc/A.md", 5, "second").id, "Eve");
+
+    expectError(
+      () => store.markExported([open.id, "missing"], { resolveBy: "Bob" }),
+      404,
+    );
+    expect(store.getThread(open.id)).toMatchObject({
+      exportedAt: null,
+      status: "open",
+      resolvedBy: null,
+    });
+
+    const exported = store.markExported([open.id, open.id, already.id], {
+      resolveBy: "Bob",
+    });
+    expect(exported).toHaveLength(2);
+    expect(exported[0]).toMatchObject({
+      id: open.id,
+      status: "resolved",
+      resolvedBy: "Bob",
+    });
+    expect(exported[0]!.exportedAt).not.toBeNull();
+    expect(exported[1]).toMatchObject({
+      id: already.id,
+      status: "resolved",
+      resolvedBy: "Eve",
+      resolvedAt: already.resolvedAt,
+    });
+    expect(exported[1]!.exportedAt).not.toBeNull();
   });
 });
 

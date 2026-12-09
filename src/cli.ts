@@ -79,13 +79,14 @@ async function serve(command: ServeCommand, home: string): Promise<void> {
     return;
   }
 
+  const db = openReviewDb(join(dir, "review.db"));
   const session: SessionContext = {
     meta,
     readOnly,
     token: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
       "hex",
     ),
-    store: new ReviewStore(openReviewDb(join(dir, "review.db"))),
+    store: new ReviewStore(db),
     touch() {
       // Never write back "active" over an end from `reviewbuddy session end`.
       if (readSession(home, meta.id)?.status === "ended") return;
@@ -130,9 +131,27 @@ async function serve(command: ServeCommand, home: string): Promise<void> {
     url: server.url.href,
     startedAt: localIso(new Date()),
   });
-  process.on("exit", () => removeLock(dir));
-  process.on("SIGINT", () => process.exit(130));
-  process.on("SIGTERM", () => process.exit(143));
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    void server.stop(true);
+    try {
+      db.close();
+    } catch {
+      // already closed
+    }
+    removeLock(dir);
+  };
+  process.on("exit", cleanup);
+  process.on("SIGINT", () => {
+    cleanup();
+    process.exit(130);
+  });
+  process.on("SIGTERM", () => {
+    cleanup();
+    process.exit(143);
+  });
 
   console.log(`reviewbuddy ${VERSION} is reviewing ${root}`);
   console.log(`  ${server.url}`);
